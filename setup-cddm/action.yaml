@@ -57,8 +57,8 @@ runs:
         INPUT_TOKEN: ${{ inputs.token }}
       run: |
         set -euo pipefail
-        PINNED_VERSION="v4.11.0"
-        PINNED_SHA256="e13e2f108991b062f11a75aaa685c1bfd0190dd2db3ba2e03993dd0c0725fecb"
+        PINNED_VERSION="v4.15.0"
+        PINNED_SHA256="bcd0dcba7f791e8045f0603baba21db3864e83c7fb485e0abcf084a15de2f2cb"
 
         emit_outputs() {
           local ver="$1"

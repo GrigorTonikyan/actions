@@ -23,7 +23,7 @@ name = "no-tls-bypass-in-dockerfiles"
 description = "Disallow NODE_TLS_REJECT_UNAUTHORIZED=0 or strict-ssl=false TLS bypasses in containers and examples"
 pattern = "(NODE_TLS_REJECT_UNAUTHORIZED\\s*[:=]\\s*[\"']?0|strict-ssl\\s*=\\s*[\"']?false)"
 pattern_type = "regex"
-include = ["containers/**", "examples/**"]
+include = ["containers/**", "examples/**", "**/action.yaml", "**/.npmrc"]
 severity = "error"
 remediation = "Configure internal CA certificates via setup-tls-ca or BuildKit secret id=internal_ca"
 

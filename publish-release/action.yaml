@@ -145,6 +145,14 @@ inputs:
     description: "Validate artifacts and generate package manifests locally without publishing or pushing"
     required: false
     default: "false"
+  source-private:
+    description: "Optional override ('true' or 'false') indicating whether source repository is private (queried dynamically when omitted)"
+    required: false
+    default: ""
+  allow-public-dispatch:
+    description: "Explicit override allowing dispatch to public channels (ignored/blocked unless source repo is verified public)"
+    required: false
+    default: "false"
 
 outputs:
   release-id:
@@ -200,7 +208,7 @@ runs:
         is_whitelisted_asset() {
           local fname="$1"
           case "$fname" in
-            SHA256SUMS.txt|SHA256SUMS|*.sbom.json|*.spdx.json|*.cdx.json|*.minisig|*.sig|*.asc)
+            SHA256SUMS.txt|SHA256SUMS|*.sbom.json|*.spdx.json|*.cdx.json|*.minisig|*.sig|*.asc|*.whl)
               return 0
               ;;
             *.rb|*.json|*.yaml|*.yml|*.sh|*.ps1|*.py|*.ts|*.js|*.md|*.txt)
@@ -487,6 +495,9 @@ runs:
         INPUT_DISTRIBUTION_BRANCH: ${{ inputs.distribution-branch }}
         INPUT_SSH_PORT: ${{ inputs.ssh-port }}
         INPUT_DRY_RUN: ${{ inputs.dry-run }}
+        INPUT_SOURCE_PRIVATE: ${{ inputs.source-private }}
+        INPUT_TARGET_PRIVATE: ${{ env.MOCK_TARGET_PRIVATE }}
+        INPUT_ALLOW_PUBLIC_DISPATCH: ${{ inputs.allow-public-dispatch }}
         CHECKSUMS_PATH: ${{ steps.publish.outputs.checksums-path }}
         APP_NAME: ${{ steps.publish.outputs.app-name }}
         SEMVER: ${{ steps.publish.outputs.semver }}
@@ -537,6 +548,69 @@ runs:
         SCOOP_REPO="${INPUT_SCOOP_BUCKET_REPO:-${SCOOP_BUCKET_REPO:-${REPO_OWNER}/scoop-bucket}}"
         WINGET_TARGET_REPO="${INPUT_WINGET_REPO:-${WINGET_REPO:-${REPO_OWNER}/winget-pkgs}}"
 
+        AUTH_TOKEN="${GITEA_TOKEN:-${RELEASE_BOT_TOKEN:-${GITHUB_TOKEN:-}}}"
+        AUTH_CFG=""
+        if [ -n "$AUTH_TOKEN" ]; then
+          AUTH_CFG="$(mktemp "${RUNNER_TEMP:-/tmp}/gitea-verify-auth.XXXXXX")"
+          chmod 0600 "$AUTH_CFG"
+          printf 'header = "Authorization: token %s"\n' "$AUTH_TOKEN" > "$AUTH_CFG"
+        fi
+        cleanup_tmp() {
+          if [ -n "$AUTH_CFG" ] && [ -f "$AUTH_CFG" ]; then
+            rm -f "$AUTH_CFG"
+          fi
+        }
+        trap cleanup_tmp EXIT
+
+        resolve_repo_private() {
+          local slug="$1"
+          local api_url="${SERVER_URL}/api/v1/repos/${slug}"
+          local resp
+          if [ -n "$AUTH_CFG" ]; then
+            resp="$(curl -fsSL -K "$AUTH_CFG" "$api_url" 2>/dev/null || true)"
+          else
+            resp="$(curl -fsSL "$api_url" 2>/dev/null || true)"
+          fi
+          if [ -z "$resp" ]; then
+            echo "unknown"
+            return 0
+          fi
+          if command -v jq >/dev/null 2>&1; then
+            printf '%s\n' "$resp" | jq -r 'if has("private") then (.private | tostring) else "unknown" end'
+          else
+            if printf '%s\n' "$resp" | grep -qE '"private"[[:space:]]*:[[:space:]]*true'; then
+              echo "true"
+            elif printf '%s\n' "$resp" | grep -qE '"private"[[:space:]]*:[[:space:]]*false'; then
+              echo "false"
+            else
+              echo "unknown"
+            fi
+          fi
+        }
+
+        SRC_PRIVATE="${INPUT_SOURCE_PRIVATE:-}"
+        if [ -z "$SRC_PRIVATE" ] && [ "${INPUT_DRY_RUN}" != "true" ]; then
+          SRC_PRIVATE="$(resolve_repo_private "${REPO_OWNER}/${REPO_NAME}")"
+        fi
+
+        if [ "$SRC_PRIVATE" = "true" ] || { [ "${INPUT_DRY_RUN}" != "true" ] && [ "$SRC_PRIVATE" = "unknown" ]; }; then
+          TARGET_CHECK_LIST=()
+          [ "${INPUT_DISPATCH_HOMEBREW}" = "true" ] && TARGET_CHECK_LIST+=("$HOMEBREW_REPO")
+          [ "${INPUT_DISPATCH_SCOOP}" = "true" ] && TARGET_CHECK_LIST+=("$SCOOP_REPO")
+          [ "${INPUT_DISPATCH_WINGET}" = "true" ] && TARGET_CHECK_LIST+=("$WINGET_TARGET_REPO")
+
+          for tgt_slug in "${TARGET_CHECK_LIST[@]}"; do
+            tgt_priv="${INPUT_TARGET_PRIVATE:-}"
+            if [ -z "$tgt_priv" ] && [ "${INPUT_DRY_RUN}" != "true" ]; then
+              tgt_priv="$(resolve_repo_private "$tgt_slug")"
+            fi
+            if [ "$tgt_priv" != "true" ]; then
+              echo "::error::Security violation: refusing to expose private repository '${REPO_OWNER}/${REPO_NAME}' (private=${SRC_PRIVATE}) through non-private distribution target '${tgt_slug}' (private=${tgt_priv:-false})."
+              exit 1
+            fi
+          done
+        fi
+
         SERVER_HOST="${SERVER_URL#https://}"
         SERVER_HOST="${SERVER_HOST#http://}"
         SERVER_HOST="${SERVER_HOST%%/*}"
@@ -558,20 +632,6 @@ runs:
         WIN_X64_SHA=""
         WIN_ARM64_FILE=""
         WIN_ARM64_SHA=""
-
-        AUTH_TOKEN="${GITEA_TOKEN:-${RELEASE_BOT_TOKEN:-${GITHUB_TOKEN:-}}}"
-        AUTH_CFG=""
-        if [ -n "$AUTH_TOKEN" ]; then
-          AUTH_CFG="$(mktemp "${RUNNER_TEMP:-/tmp}/gitea-verify-auth.XXXXXX")"
-          chmod 0600 "$AUTH_CFG"
-          printf 'header = "Authorization: token %s"\n' "$AUTH_TOKEN" > "$AUTH_CFG"
-        fi
-        cleanup_tmp() {
-          if [ -n "$AUTH_CFG" ] && [ -f "$AUTH_CFG" ]; then
-            rm -f "$AUTH_CFG"
-          fi
-        }
-        trap cleanup_tmp EXIT
 
         while IFS= read -r line || [ -n "$line" ]; do
           clean_line="$(printf '%s' "$line" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"

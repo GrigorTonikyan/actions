@@ -90,12 +90,12 @@ Latest-by-default (or pinned) binary installer and cryptographic verifier for CD
 - name: Setup CDDM
   uses: self:gt-dev/actions/setup-cddm@v1
   with:
-    version: "latest" # default: resolves latest release dynamically; or pin e.g. "v4.11.0"
+    version: "latest" # default: resolves latest release dynamically; or pin e.g. "v4.15.0"
     destination: "/usr/local/bin"
 ```
 
-- **Always-Latest Default & Pinning Support**: Defaults to `"latest"` by querying `${GITHUB_SERVER_URL}/api/v1/repos/<owner>/cddm/releases?limit=15` (skipping incomplete releases whose binary/checksum assets are still building and refusing silent version downgrades on API failures), while still accepting explicit semver tags (`v4.11.0` or `4.11.0`).
-- **Zero-Hardcoded Endpoint & Cryptographic SHA-256 Verification**: Derives the download base URL dynamically from `${GITHUB_SERVER_URL}`, validates against the pinned SSoT digest (`v4.11.0`) or release `SHA256SUMS.txt` automatically, and blocks all-zero placeholder checksums.
+- **Always-Latest Default & Pinning Support**: Defaults to `"latest"` by querying `${GITHUB_SERVER_URL}/api/v1/repos/<owner>/cddm/releases?limit=15` (skipping incomplete releases whose binary/checksum assets are still building and refusing silent version downgrades on API failures), while still accepting explicit semver tags (`v4.15.0` or `4.15.0`).
+- **Zero-Hardcoded Endpoint & Cryptographic SHA-256 Verification**: Derives the download base URL dynamically from `${GITHUB_SERVER_URL}`, validates against the pinned SSoT digest (`v4.15.0`) or release `SHA256SUMS.txt` automatically, and blocks all-zero placeholder checksums.
 - **Smart Upgrade & Idempotency Check**: Fast-paths when the target version is already active in `PATH`, and automatically upgrades if an older CDDM binary is pre-installed.
 - **Outputs**: Exposes `version`, `tag`, and `cached`.
 
@@ -199,7 +199,7 @@ Reusable internal loopback TLS trust action that inspects `${GITHUB_SERVER_URL}`
 ---
 
 ### 10. `publish-release`
-Security-hardened composite action for binary-whitelisted Gitea release publishing, `SHA256SUMS.txt` cryptographic attestation verification (blocking `0{64}` placeholder hashes and non-binary scripts/manifests), HTTP 200 asset reachability checks, and automated multi-app/multi-binary package manager dispatch to `homebrew-tap` (`Formula/<app>.rb` and `Casks/<app>.rb`), `scoop-bucket` (`bucket/<app>.json` with `bin` JSON arrays and `checkver`/`autoupdate` stanzas), and `winget-pkgs` (WinGet schema `1.9.0` multi-file manifests with `NestedInstallerFiles` entries for every shipped executable) using per-repo SSH deploy keys or in-memory HTTP header authentication.
+Security-hardened composite action for whitelisted Gitea release publishing (`.tar.gz`, `.zip`, `.deb`, `.rpm`, `.AppImage`, `.exe`, `.msi`, `.dmg`, `.pkg`, `.whl`, `.cdx.json`, `SHA256SUMS.txt`, and checksum attestation files), `SHA256SUMS.txt` verification (blocking `0{64}` placeholder hashes), HTTP reachability checks, fail-closed private-repository isolation (`source-private` auto-detected via Gitea API so `private=true` repos cannot dispatch manifests or binary URLs into non-private `homebrew-tap`, `scoop-bucket`, or `winget-pkgs` targets), and automated multi-app/multi-binary package manager dispatch using per-repo SSH deploy keys or in-memory HTTP header authentication.
 
 ```yaml
 - name: Publish Release & Dispatch Package Manifests
@@ -210,6 +210,8 @@ Security-hardened composite action for binary-whitelisted Gitea release publishi
     binary-name: cddm
     extra-binaries: "cddm-mcp,cddm-lsp"
     artifacts-dir: dist-release
+    source-private: "auto" # fail-closed: blocks public dispatch for private repos
+    allow-public-dispatch: "false"
     homebrew-completions: "true"
     dispatch-homebrew: "true"
     dispatch-scoop: "true"
@@ -229,6 +231,27 @@ Security-hardened composite action for binary-whitelisted Gitea release publishi
 - `uploaded-assets`: Newline-separated list of uploaded binary asset filenames.
 - `dispatched-targets`: Comma-separated list of dispatched package manager targets (`homebrew`, `scoop`, `winget`).
 - `binaries`: Comma-separated list of resolved executable names written to package manifests.
+
+### 11. `setup-registries`
+Configures private Gitea package registries cleanly across `uv` (`UV_INDEX_URL`, `UV_EXTRA_INDEX_URL`, `UV_PUBLISH_URL`), `npm`/`bun` (`NPM_CONFIG_REGISTRY`, scoped `@gt-dev:registry`, internal `cafile` with zero `strict-ssl=false`, `.bunfig.toml`), and `cargo` sparse index (`CARGO_REGISTRIES_GITEA_INDEX`) with TLS CA trust and zero credentials written to git-tracked workspace files.
+
+```yaml
+- name: Configure Private Gitea Registries
+  uses: self:gt-dev/actions/setup-registries@v1
+  with:
+    scope: "@gt-dev"
+    registry-owner: "gt-dev"
+    configure-uv: "true"
+    configure-npm: "true"
+    configure-cargo: "true"
+    token: ${{ secrets.RELEASE_BOT_TOKEN }}
+```
+
+**Outputs:**
+- `pypi-index-url`: Resolved Gitea PyPI simple index URL.
+- `npm-registry-url`: Resolved Gitea NPM registry URL.
+- `cargo-index-url`: Resolved Gitea Cargo sparse index URL.
+- `npmrc-path`: Generated temporary userconfig `.npmrc` path exported via `NPM_CONFIG_USERCONFIG`.
 
 ---
 

@@ -1,0 +1,160 @@
+name: "Setup Private Gitea Package Registries (SSoT)"
+description: "Configures uv PyPI, NPM/Bun, and Cargo sparse private Gitea registries with internal CA TLS trust and strict TLS verification"
+inputs:
+  server-url:
+    description: "Gitea server base URL (defaults to github.server_url)"
+    required: false
+    default: "${{ github.server_url }}"
+  owner:
+    description: "Gitea package registry owner/organization (defaults to github.repository_owner)"
+    required: false
+    default: "${{ github.repository_owner }}"
+  npm:
+    description: "Configure scoped @<owner> NPM and Bun registry entries in ~/.npmrc and ~/.bunfig.toml"
+    required: false
+    default: "true"
+  pypi:
+    description: "Configure uv PyPI index and native/system TLS environment variables"
+    required: false
+    default: "true"
+  cargo:
+    description: "Configure Cargo sparse Gitea registry in ~/.cargo/config.toml"
+    required: false
+    default: "true"
+  cargo-registry-name:
+    description: "Cargo registry alias name in ~/.cargo/config.toml"
+    required: false
+    default: "gitea"
+  token:
+    description: "Optional registry access token (pass via secrets; written strictly to 0600 user configs, never CLI args)"
+    required: false
+    default: ""
+
+outputs:
+  pypi-index-url:
+    description: "Configured Gitea PyPI simple index URL"
+    value: ${{ steps.configure.outputs.pypi-index-url }}
+  npm-registry-url:
+    description: "Configured Gitea NPM scoped registry URL"
+    value: ${{ steps.configure.outputs.npm-registry-url }}
+  cargo-registry-url:
+    description: "Configured Gitea Cargo sparse registry index URL"
+    value: ${{ steps.configure.outputs.cargo-registry-url }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Configure Internal Loopback TLS CA Trust
+      uses: self:gt-dev/actions/setup-tls-ca@v1
+      with:
+        server-url: ${{ inputs.server-url }}
+
+    - name: Configure Private Package Manager Registries
+      id: configure
+      shell: bash
+      env:
+        INPUT_SERVER_URL: ${{ inputs.server-url }}
+        INPUT_OWNER: ${{ inputs.owner }}
+        INPUT_NPM: ${{ inputs.npm }}
+        INPUT_PYPI: ${{ inputs.pypi }}
+        INPUT_CARGO: ${{ inputs.cargo }}
+        INPUT_CARGO_NAME: ${{ inputs.cargo-registry-name }}
+        INPUT_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+
+        BASE_URL="${INPUT_SERVER_URL:-${GITHUB_SERVER_URL:-}}"
+        BASE_URL="${BASE_URL%/}"
+        if [ -z "$BASE_URL" ]; then
+          echo "::error::Unable to resolve Gitea server URL from inputs.server-url or GITHUB_SERVER_URL."
+          exit 1
+        fi
+        OWNER="${INPUT_OWNER:-${GITHUB_REPOSITORY_OWNER:-}}"
+        if [ -z "$OWNER" ]; then
+          echo "::error::Unable to resolve registry owner from inputs.owner or GITHUB_REPOSITORY_OWNER."
+          exit 1
+        fi
+
+        REGISTRY_HOST="${BASE_URL#https://}"
+        REGISTRY_HOST="${REGISTRY_HOST#http://}"
+        REGISTRY_HOST="${REGISTRY_HOST%%/*}"
+
+        PYPI_SIMPLE="${BASE_URL}/api/packages/${OWNER}/pypi/simple"
+        NPM_URL="${BASE_URL}/api/packages/${OWNER}/npm/"
+        CARGO_URL="sparse+${BASE_URL}/api/packages/${OWNER}/cargo/"
+        CA_BUNDLE="${SSL_CERT_FILE:-/etc/ssl/certs/ca-certificates.crt}"
+
+        echo "pypi-index-url=${PYPI_SIMPLE}" >> "$GITHUB_OUTPUT"
+        echo "npm-registry-url=${NPM_URL}" >> "$GITHUB_OUTPUT"
+        echo "cargo-registry-url=${CARGO_URL}" >> "$GITHUB_OUTPUT"
+
+        if [ "${INPUT_PYPI}" = "true" ]; then
+          mkdir -p "${HOME}/.config/uv"
+          {
+            printf 'native-tls = true\n'
+            printf '[[index]]\n'
+            printf 'name = "%s"\n' "${OWNER}-gitea"
+            printf 'url = "%s"\n' "${PYPI_SIMPLE}"
+            printf 'default = true\n'
+          } > "${HOME}/.config/uv/uv.toml"
+          chmod 600 "${HOME}/.config/uv/uv.toml"
+          if [ -n "${GITHUB_ENV:-}" ]; then
+            {
+              echo "UV_SYSTEM_CERTS=true"
+              echo "UV_NATIVE_TLS=true"
+              echo "UV_DEFAULT_INDEX=${PYPI_SIMPLE}"
+            } >> "$GITHUB_ENV"
+          fi
+        fi
+
+        if [ "${INPUT_NPM}" = "true" ]; then
+          {
+            printf '@%s:registry=%s\n' "${OWNER}" "${NPM_URL}"
+            if [ -f "${CA_BUNDLE}" ]; then
+              printf 'cafile=%s\n' "${CA_BUNDLE}"
+            fi
+            if [ -n "${INPUT_TOKEN:-}" ]; then
+              printf '//%s/api/packages/%s/npm/:_authToken=%s\n' "${REGISTRY_HOST}" "${OWNER}" "${INPUT_TOKEN}"
+              printf 'always-auth=true\n'
+            fi
+          } > "${HOME}/.npmrc"
+          chmod 600 "${HOME}/.npmrc"
+
+          {
+            printf '[install]\n'
+            printf 'exact = true\n\n'
+            printf '[install.scopes]\n'
+            if [ -n "${INPUT_TOKEN:-}" ]; then
+              printf '"@%s" = { url = "%s", token = "%s" }\n' "${OWNER}" "${NPM_URL}" "${INPUT_TOKEN}"
+            else
+              printf '"@%s" = { url = "%s" }\n' "${OWNER}" "${NPM_URL}"
+            fi
+          } > "${HOME}/.bunfig.toml"
+          chmod 600 "${HOME}/.bunfig.toml"
+        fi
+
+        if [ "${INPUT_CARGO}" = "true" ]; then
+          CARGO_NAME="${INPUT_CARGO_NAME:-gitea}"
+          mkdir -p "${HOME}/.cargo"
+          {
+            printf '[registries.%s]\n' "${CARGO_NAME}"
+            printf 'index = "%s"\n' "${CARGO_URL}"
+            printf 'credential-provider = ["cargo:token"]\n\n'
+            if [ -f "${CA_BUNDLE}" ]; then
+              printf '[http]\n'
+              printf 'cainfo = "%s"\n\n' "${CA_BUNDLE}"
+            fi
+            printf '[net]\n'
+            printf 'git-fetch-with-cli = true\n'
+          } > "${HOME}/.cargo/config.toml"
+          chmod 600 "${HOME}/.cargo/config.toml"
+          if [ -n "${INPUT_TOKEN:-}" ]; then
+            {
+              printf '[registries.%s]\n' "${CARGO_NAME}"
+              printf 'token = "Bearer %s"\n' "${INPUT_TOKEN}"
+            } > "${HOME}/.cargo/credentials.toml"
+            chmod 600 "${HOME}/.cargo/credentials.toml"
+          fi
+        fi
+
+        echo "[PASS] Configured private registries for ${OWNER} (PyPI=${INPUT_PYPI}, NPM=${INPUT_NPM}, Cargo=${INPUT_CARGO})."
