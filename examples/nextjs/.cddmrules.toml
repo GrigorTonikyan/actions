@@ -41,7 +41,7 @@ severity = "error"
 
 [[prohibited_patterns]]
 name = "no-tls-bypass"
-description = "Disallow insecure TLS verification bypasses (NODE_TLS_REJECT_UNAUTHORIZED=0 / strict-ssl=false)"
+description = "Disallow insecure TLS verification bypasses in Dockerfiles and app code"
 pattern = "(NODE_TLS_REJECT_UNAUTHORIZED\\s*[:=]\\s*[\"']?0|strict-ssl\\s*=\\s*[\"']?false)"
 pattern_type = "regex"
 include = ["src/**", "Dockerfile*"]

@@ -214,4 +214,16 @@ if grep -qE "EOF_WG_VER|EOF_WG_LOC|cat[[:space:]].*<<" "$ACTION_FILE"; then
 fi
 echo "    [PASS] Case 4: zero unindented heredocs in publish-release/action.yaml and valid WinGet version/locale manifests"
 
+# Case 5: Private source repository must fail closed when targeting public packaging repos
+case5_rc=0
+APP_NAME="forge-client" INPUT_BINARY_NAME="forge-client" \
+  INPUT_SOURCE_PRIVATE="true" MOCK_TARGET_PRIVATE="false" \
+  run_dispatch_case || case5_rc=$?
+if [ "$case5_rc" -eq 0 ]; then
+  echo "[FAIL] Case 5: expected private repo dispatch to public target to fail closed!"
+  exit 1
+fi
+assert_contains "$(cat "${LAST_CASE_DIR}/log")" "refusing to expose private repository" "Case 5 security violation message"
+echo "    [PASS] Case 5: fail-closed security guard blocks private->public channel exposure"
+
 echo "[PASS] All publish-release multi-binary manifest tests passed!"
