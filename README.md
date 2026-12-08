@@ -239,19 +239,18 @@ Configures private Gitea package registries cleanly across `uv` (`UV_INDEX_URL`,
 - name: Configure Private Gitea Registries
   uses: self:gt-dev/actions/setup-registries@v1
   with:
-    scope: "@gt-dev"
-    registry-owner: "gt-dev"
-    configure-uv: "true"
-    configure-npm: "true"
-    configure-cargo: "true"
+    owner: "gt-dev"
+    pypi: "true"
+    npm: "true"
+    cargo: "true"
     token: ${{ secrets.RELEASE_BOT_TOKEN }}
 ```
 
 **Outputs:**
 - `pypi-index-url`: Resolved Gitea PyPI simple index URL.
+- `pypi-publish-url`: Resolved Gitea PyPI upload/publish endpoint URL.
 - `npm-registry-url`: Resolved Gitea NPM registry URL.
-- `cargo-index-url`: Resolved Gitea Cargo sparse index URL.
-- `npmrc-path`: Generated temporary userconfig `.npmrc` path exported via `NPM_CONFIG_USERCONFIG`.
+- `cargo-registry-url`: Resolved Gitea Cargo sparse index URL.
 
 ---
 

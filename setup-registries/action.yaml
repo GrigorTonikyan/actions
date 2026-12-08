@@ -34,6 +34,9 @@ outputs:
   pypi-index-url:
     description: "Configured Gitea PyPI simple index URL"
     value: ${{ steps.configure.outputs.pypi-index-url }}
+  pypi-publish-url:
+    description: "Configured Gitea PyPI upload/publish endpoint URL"
+    value: ${{ steps.configure.outputs.pypi-publish-url }}
   npm-registry-url:
     description: "Configured Gitea NPM scoped registry URL"
     value: ${{ steps.configure.outputs.npm-registry-url }}
@@ -80,11 +83,13 @@ runs:
         REGISTRY_HOST="${REGISTRY_HOST%%/*}"
 
         PYPI_SIMPLE="${BASE_URL}/api/packages/${OWNER}/pypi/simple"
+        PYPI_PUBLISH="${BASE_URL}/api/packages/${OWNER}/pypi"
         NPM_URL="${BASE_URL}/api/packages/${OWNER}/npm/"
         CARGO_URL="sparse+${BASE_URL}/api/packages/${OWNER}/cargo/"
         CA_BUNDLE="${SSL_CERT_FILE:-/etc/ssl/certs/ca-certificates.crt}"
 
         echo "pypi-index-url=${PYPI_SIMPLE}" >> "$GITHUB_OUTPUT"
+        echo "pypi-publish-url=${PYPI_PUBLISH}" >> "$GITHUB_OUTPUT"
         echo "npm-registry-url=${NPM_URL}" >> "$GITHUB_OUTPUT"
         echo "cargo-registry-url=${CARGO_URL}" >> "$GITHUB_OUTPUT"
 
@@ -95,14 +100,19 @@ runs:
             printf '[[index]]\n'
             printf 'name = "%s"\n' "${OWNER}-gitea"
             printf 'url = "%s"\n' "${PYPI_SIMPLE}"
-            printf 'default = true\n'
           } > "${HOME}/.config/uv/uv.toml"
           chmod 600 "${HOME}/.config/uv/uv.toml"
           if [ -n "${GITHUB_ENV:-}" ]; then
             {
               echo "UV_SYSTEM_CERTS=true"
               echo "UV_NATIVE_TLS=true"
-              echo "UV_DEFAULT_INDEX=${PYPI_SIMPLE}"
+              echo "UV_EXTRA_INDEX_URL=${PYPI_SIMPLE}"
+              echo "UV_PUBLISH_URL=${PYPI_PUBLISH}"
+              echo "UV_PUBLISH_CHECK_URL=${PYPI_SIMPLE}"
+              if [ -n "${INPUT_TOKEN:-}" ]; then
+                echo "UV_PUBLISH_USERNAME=${GITHUB_ACTOR:-${OWNER}}"
+                echo "UV_PUBLISH_PASSWORD=${INPUT_TOKEN}"
+              fi
             } >> "$GITHUB_ENV"
           fi
         fi
