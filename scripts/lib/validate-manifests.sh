@@ -66,7 +66,7 @@ validate_composite_manifests() {
         echo "::error file=$action_file::setup-toolchains references invalid floating setup-uv tag without semver patch"
         FAILED=1
       fi
-      for req_token in "setup-tls-ca" "nextjs-cache:" "detect-bun" "detect-python-uv" "detect-rust"; do
+      for req_token in "setup-tls-ca" "nextjs-cache:" "detect-bun" "detect-python-uv" "detect-rust" "setup-sccache" "RUSTC_WRAPPER" "CARGO_INCREMENTAL=0"; do
         if ! grep -q "$req_token" "$action_file"; then
           echo "::error file=$action_file::setup-toolchains missing required fast-path/input marker '${req_token}'"
           FAILED=1
