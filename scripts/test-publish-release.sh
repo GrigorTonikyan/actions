@@ -13,72 +13,11 @@ fi
 TMP_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TMP_ROOT"' EXIT
 
+# shellcheck source=scripts/lib/test-assertions.sh
+source "${SCRIPT_DIR}/lib/test-assertions.sh"
+
 DISPATCH_SCRIPT="${TMP_ROOT}/dispatch.sh"
-awk '
-  BEGIN { in_dispatch = 0; in_run = 0 }
-  /^    - name: Verify Binary Asset URLs & Dispatch Package Manager Manifests/ { in_dispatch = 1; next }
-  in_dispatch && /^    - name: / { exit }
-  in_dispatch && /^      run: \|/ { in_run = 1; next }
-  in_dispatch && in_run {
-    sub(/\r$/, "")
-    if ($0 ~ /^    - name: / || $0 ~ /^      [a-zA-Z0-9_-]+:/) {
-      exit
-    }
-    sub(/^        /, "")
-    print
-  }
-' "$ACTION_FILE" > "$DISPATCH_SCRIPT"
-
-if [ ! -s "$DISPATCH_SCRIPT" ]; then
-  echo "[FAIL] Failed to extract dispatch script from ${ACTION_FILE}"
-  exit 1
-fi
-
-get_gh_output() {
-  local file="$1"
-  local key="$2"
-  awk -v target="$key" '
-    $0 ~ ("^" target "=") {
-      val = substr($0, length(target) + 2)
-      printf "%s", val
-      exit
-    }
-  ' "$file"
-}
-
-assert_eq() {
-  local actual="$1"
-  local expected="$2"
-  local label="$3"
-  if [ "$actual" != "$expected" ]; then
-    echo "[FAIL] ${label}: expected '${expected}', got '${actual}'"
-    cat "${LAST_CASE_DIR}/log"
-    exit 1
-  fi
-}
-
-assert_contains() {
-  local haystack="$1"
-  local needle="$2"
-  local label="$3"
-  if ! printf '%s\n' "$haystack" | grep -qF "$needle"; then
-    echo "[FAIL] ${label}: expected content to contain '${needle}', got:"
-    printf '%s\n' "$haystack"
-    cat "${LAST_CASE_DIR}/log"
-    exit 1
-  fi
-}
-
-assert_not_contains() {
-  local haystack="$1"
-  local needle="$2"
-  local label="$3"
-  if printf '%s\n' "$haystack" | grep -qF "$needle"; then
-    echo "[FAIL] ${label}: expected content NOT to contain '${needle}', got:"
-    printf '%s\n' "$haystack"
-    exit 1
-  fi
-}
+extract_action_step "$ACTION_FILE" "Verify Binary Asset URLs & Dispatch Package Manager Manifests" "$DISPATCH_SCRIPT"
 
 run_dispatch_case() {
   local case_dir="${TMP_ROOT}/case-${RANDOM}-${RANDOM}"

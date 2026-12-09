@@ -153,6 +153,18 @@ inputs:
     description: "Explicit override allowing dispatch to public channels (ignored/blocked unless source repo is verified public)"
     required: false
     default: "false"
+  mirror-github:
+    description: "Mirror the published release and verified assets to a configured GitHub push-mirror repository"
+    required: false
+    default: "false"
+  github-mirror-repo:
+    description: "Optional GitHub owner/repository slug override (auto-discovers github.com/<owner>/<repo> from Gitea push_mirrors API by default)"
+    required: false
+    default: ""
+  github-mirror-body-file:
+    description: "Optional path to custom Markdown release notes for the mirrored GitHub Release (falls back to Gitea release notes)"
+    required: false
+    default: ""
 
 outputs:
   release-id:
@@ -173,6 +185,15 @@ outputs:
   binaries:
     description: "Comma-separated list of resolved executable names written to package manifests"
     value: ${{ steps.dispatch.outputs.binaries }}
+  github-release-id:
+    description: "Numeric ID of the mirrored GitHub release (empty when mirror-github is disabled)"
+    value: ${{ steps.mirror-github.outputs.github-release-id }}
+  github-release-url:
+    description: "HTML URL of the mirrored GitHub release (empty when mirror-github is disabled)"
+    value: ${{ steps.mirror-github.outputs.github-release-url }}
+  github-mirror-repo:
+    description: "Resolved GitHub owner/repository slug targeted for release mirroring"
+    value: ${{ steps.mirror-github.outputs.github-mirror-repo }}
 
 runs:
   using: "composite"
@@ -345,6 +366,7 @@ runs:
         fi
 
         echo "checksums-path=${CHECKSUMS_PATH}" >> "$GITHUB_OUTPUT"
+        echo "artifacts-dir=${ART_DIR}" >> "$GITHUB_OUTPUT"
         echo "app-name=${APP_NAME}" >> "$GITHUB_OUTPUT"
         echo "semver=${SEMVER}" >> "$GITHUB_OUTPUT"
         echo "tag-name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
@@ -371,20 +393,7 @@ runs:
           echo "EOF_ASSETS"
         } >> "$GITHUB_OUTPUT"
 
-        if [ "${INPUT_DRY_RUN}" = "true" ]; then
-          echo "--> [DRY-RUN] Skipping Gitea release creation and asset upload."
-          echo "release-id=dry-run" >> "$GITHUB_OUTPUT"
-          echo "release-url=${SERVER_URL}/${REPO_SLUG}/releases/tag/${TAG_NAME}" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
-
-        AUTH_TOKEN="${GITEA_TOKEN:-${RELEASE_BOT_TOKEN:-${GITHUB_TOKEN:-}}}"
-        if [ -z "$AUTH_TOKEN" ]; then
-          echo "::error::Missing authentication token. Provide GITEA_TOKEN, RELEASE_BOT_TOKEN, or GITHUB_TOKEN in env."
-          exit 1
-        fi
-
-        # Resolve release title and notes body
+        # Resolve release title, notes body, and flags before dry-run exit so downstream mirror steps share identical metadata
         REL_TITLE="${INPUT_TITLE:-${APP_NAME} ${TAG_NAME}}"
         REL_BODY="${INPUT_BODY:-}"
         if [ -z "$REL_BODY" ] && [ -n "${INPUT_BODY_FILE:-}" ] && [ -f "${INPUT_BODY_FILE}" ]; then
@@ -407,6 +416,26 @@ runs:
         IS_PRERELEASE="false"
         if [ "${INPUT_PRERELEASE}" = "true" ] || [[ "$SEMVER" == *-* ]]; then
           IS_PRERELEASE="true"
+        fi
+
+        REL_BODY_FILE="$(mktemp "${RUNNER_TEMP:-/tmp}/publish-release-body.XXXXXX.md")"
+        printf '%s' "$REL_BODY" > "$REL_BODY_FILE"
+        echo "rel-title=${REL_TITLE}" >> "$GITHUB_OUTPUT"
+        echo "rel-body-path=${REL_BODY_FILE}" >> "$GITHUB_OUTPUT"
+        echo "is-draft=${IS_DRAFT}" >> "$GITHUB_OUTPUT"
+        echo "is-prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
+
+        if [ "${INPUT_DRY_RUN}" = "true" ]; then
+          echo "--> [DRY-RUN] Skipping Gitea release creation and asset upload."
+          echo "release-id=dry-run" >> "$GITHUB_OUTPUT"
+          echo "release-url=${SERVER_URL}/${REPO_SLUG}/releases/tag/${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        AUTH_TOKEN="${GITEA_TOKEN:-${RELEASE_BOT_TOKEN:-${GITHUB_TOKEN:-}}}"
+        if [ -z "$AUTH_TOKEN" ]; then
+          echo "::error::Missing authentication token. Provide GITEA_TOKEN, RELEASE_BOT_TOKEN, or GITHUB_TOKEN in env."
+          exit 1
         fi
 
         API_BASE="${SERVER_URL}/api/v1/repos/${REPO_SLUG}"
@@ -1070,3 +1099,369 @@ runs:
         JOINED_TARGETS="$(IFS=','; printf '%s' "${DISPATCHED_LIST[*]}")"
         echo "dispatched-targets=${JOINED_TARGETS}" >> "$GITHUB_OUTPUT"
         echo "--> [PASS] Completed package manager dispatch (${JOINED_TARGETS})."
+
+    - name: Mirror Release & Assets to GitHub
+      id: mirror-github
+      shell: bash
+      env:
+        INPUT_MIRROR_GITHUB: ${{ inputs.mirror-github }}
+        INPUT_GITHUB_MIRROR_REPO: ${{ inputs.github-mirror-repo }}
+        INPUT_GITHUB_MIRROR_BODY_FILE: ${{ inputs.github-mirror-body-file }}
+        INPUT_TITLE: ${{ inputs.title }}
+        INPUT_BODY: ${{ inputs.body }}
+        INPUT_BODY_FILE: ${{ inputs.body-file }}
+        INPUT_DRAFT: ${{ inputs.draft }}
+        INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}
+        INPUT_SOURCE_PRIVATE: ${{ inputs.source-private }}
+        INPUT_TARGET_PRIVATE: ${{ env.MOCK_TARGET_PRIVATE }}
+        INPUT_ARTIFACTS_DIR: ${{ inputs.artifacts-dir }}
+        CHECKSUMS_PATH: ${{ steps.publish.outputs.checksums-path }}
+        PUBLISH_ART_DIR: ${{ steps.publish.outputs.artifacts-dir }}
+        UPLOADED_ASSETS: ${{ steps.publish.outputs.uploaded-assets }}
+        PUBLISH_REL_TITLE: ${{ steps.publish.outputs.rel-title }}
+        PUBLISH_REL_BODY_PATH: ${{ steps.publish.outputs.rel-body-path }}
+        PUBLISH_IS_DRAFT: ${{ steps.publish.outputs.is-draft }}
+        PUBLISH_IS_PRERELEASE: ${{ steps.publish.outputs.is-prerelease }}
+        APP_NAME: ${{ steps.publish.outputs.app-name }}
+        SEMVER: ${{ steps.publish.outputs.semver }}
+        TAG_NAME: ${{ steps.publish.outputs.tag-name }}
+        SERVER_URL: ${{ steps.publish.outputs.server-url }}
+        REPO_OWNER: ${{ steps.publish.outputs.repo-owner }}
+        REPO_NAME: ${{ steps.publish.outputs.repo-name }}
+      run: |
+        set -euo pipefail
+
+        if [ "${INPUT_MIRROR_GITHUB:-false}" != "true" ]; then
+          echo "github-release-id=" >> "$GITHUB_OUTPUT"
+          echo "github-release-url=" >> "$GITHUB_OUTPUT"
+          echo "github-mirror-repo=" >> "$GITHUB_OUTPUT"
+          echo "--> [GITHUB-MIRROR] Disabled (mirror-github != true); skipping."
+          exit 0
+        fi
+
+        if ! command -v jq >/dev/null 2>&1; then
+          echo "::error::jq is required for GitHub Release mirroring."
+          exit 1
+        fi
+
+        SERVER_URL="${SERVER_URL:-${GITHUB_SERVER_URL:-}}"
+        SERVER_URL="${SERVER_URL%/}"
+        REPO_SLUG="${REPO_OWNER}/${REPO_NAME}"
+        if [ -z "$REPO_OWNER" ] || [ -z "$REPO_NAME" ]; then
+          REPO_SLUG="${GITHUB_REPOSITORY:-}"
+        fi
+        if [ -z "$SERVER_URL" ] || [ -z "$REPO_SLUG" ] || [[ "$REPO_SLUG" != */* ]]; then
+          echo "::error::Unable to resolve Gitea server URL or repository slug for GitHub mirroring."
+          exit 1
+        fi
+        if [ -z "${TAG_NAME:-}" ]; then
+          echo "::error::Release tag is required for GitHub mirroring."
+          exit 1
+        fi
+
+        SEMVER="${SEMVER:-${TAG_NAME#v}}"
+        APP_NAME="${APP_NAME:-${REPO_SLUG##*/}}"
+        ART_DIR="${PUBLISH_ART_DIR:-${INPUT_ARTIFACTS_DIR:-dist-release}}"
+        GH_API_BASE="${GITHUB_MIRROR_API_URL:-https://api.github.com}"
+        GH_API_BASE="${GH_API_BASE%/}"
+        GH_UPLOAD_BASE="${GITHUB_MIRROR_UPLOAD_URL:-https://uploads.github.com}"
+        GH_UPLOAD_BASE="${GH_UPLOAD_BASE%/}"
+
+        GH_TOKEN="${GITHUB_MIRROR_TOKEN:-}"
+        if [ "${INPUT_DRY_RUN:-false}" != "true" ] && [ -z "$GH_TOKEN" ]; then
+          echo "::error::mirror-github=true requires env.GITHUB_MIRROR_TOKEN (GitHub PAT). Note: secrets.GITHUB_TOKEN in Gitea Actions is a Gitea job token."
+          exit 1
+        fi
+
+        GITEA_TOKEN_VAL="${GITEA_TOKEN:-${RELEASE_BOT_TOKEN:-${GITHUB_TOKEN:-}}}"
+        GITEA_AUTH_CFG=""
+        GH_AUTH_CFG=""
+        GH_PAYLOAD_FILE=""
+        cleanup_mirror_tmp() {
+          for tmpf in "$GITEA_AUTH_CFG" "$GH_AUTH_CFG" "$GH_PAYLOAD_FILE"; do
+            if [ -n "$tmpf" ] && [ -f "$tmpf" ]; then
+              rm -f "$tmpf"
+            fi
+          done
+        }
+        trap cleanup_mirror_tmp EXIT
+
+        if [ -n "$GITEA_TOKEN_VAL" ]; then
+          GITEA_AUTH_CFG="$(mktemp "${RUNNER_TEMP:-/tmp}/gitea-mirror-auth.XXXXXX")"
+          chmod 0600 "$GITEA_AUTH_CFG"
+          printf 'header = "Authorization: token %s"\n' "$GITEA_TOKEN_VAL" > "$GITEA_AUTH_CFG"
+        fi
+
+        if [ -n "$GH_TOKEN" ]; then
+          GH_AUTH_CFG="$(mktemp "${RUNNER_TEMP:-/tmp}/gh-mirror-auth.XXXXXX")"
+          chmod 0600 "$GH_AUTH_CFG"
+          {
+            printf 'header = "Authorization: Bearer %s"\n' "$GH_TOKEN"
+            printf 'header = "Accept: application/vnd.github+json"\n'
+            printf 'header = "X-GitHub-Api-Version: 2022-11-28"\n'
+            printf 'header = "User-Agent: gt-dev-actions-publish-release"\n'
+          } > "$GH_AUTH_CFG"
+        fi
+
+        parse_github_slug() {
+          local raw="$1"
+          raw="${raw%%\#*}"
+          raw="${raw%%\?*}"
+          raw="${raw%/}"
+          raw="${raw%.git}"
+          if [[ "$raw" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
+            printf '%s\n' "$raw"
+            return 0
+          fi
+          if [[ "$raw" =~ github\.com[:/]([^/]+/[^/]+)$ ]]; then
+            printf '%s\n' "${BASH_REMATCH[1]}"
+            return 0
+          fi
+          return 1
+        }
+
+        GH_REPO=""
+        if [ -n "${INPUT_GITHUB_MIRROR_REPO:-}" ]; then
+          if ! GH_REPO="$(parse_github_slug "${INPUT_GITHUB_MIRROR_REPO}")"; then
+            echo "::error::Invalid github-mirror-repo '${INPUT_GITHUB_MIRROR_REPO}'; expected '<owner>/<repo>' or a github.com URL."
+            exit 1
+          fi
+        else
+          MIRRORS_URL="${SERVER_URL}/api/v1/repos/${REPO_SLUG}/push_mirrors"
+          if [ -n "$GITEA_AUTH_CFG" ]; then
+            MIRRORS_JSON="$(curl -fsSL -K "$GITEA_AUTH_CFG" "$MIRRORS_URL" 2>/dev/null || true)"
+          else
+            MIRRORS_JSON="$(curl -fsSL "$MIRRORS_URL" 2>/dev/null || true)"
+          fi
+          RAW_MIRROR_ADDR="$(printf '%s' "${MIRRORS_JSON:-[]}" | jq -r '[.[]? | .remote_address // empty | select(ascii_downcase | contains("github.com"))] | first // empty' 2>/dev/null || true)"
+          if [ -z "$RAW_MIRROR_ADDR" ] || ! GH_REPO="$(parse_github_slug "$RAW_MIRROR_ADDR")"; then
+            echo "::error::mirror-github=true, but no GitHub push mirror was found in ${MIRRORS_URL} and inputs.github-mirror-repo was not set."
+            exit 1
+          fi
+        fi
+        echo "github-mirror-repo=${GH_REPO}" >> "$GITHUB_OUTPUT"
+        echo "--> [GITHUB-MIRROR] Target GitHub repository: ${GH_REPO}"
+
+        # Enforce private-vs-public channel isolation (fail closed)
+        resolve_gitea_private() {
+          local api_url="${SERVER_URL}/api/v1/repos/${REPO_SLUG}"
+          local resp
+          if [ -n "$GITEA_AUTH_CFG" ]; then
+            resp="$(curl -fsSL -K "$GITEA_AUTH_CFG" "$api_url" 2>/dev/null || true)"
+          else
+            resp="$(curl -fsSL "$api_url" 2>/dev/null || true)"
+          fi
+          if [ -z "$resp" ]; then
+            echo "unknown"
+            return 0
+          fi
+          printf '%s\n' "$resp" | jq -r 'if has("private") then (.private | tostring) else "unknown" end'
+        }
+
+        resolve_github_private() {
+          local api_url="${GH_API_BASE}/repos/${GH_REPO}"
+          local resp
+          if [ -n "$GH_AUTH_CFG" ]; then
+            resp="$(curl -fsSL -K "$GH_AUTH_CFG" "$api_url" 2>/dev/null || true)"
+          else
+            resp="$(curl -fsSL "$api_url" 2>/dev/null || true)"
+          fi
+          if [ -z "$resp" ]; then
+            echo "unknown"
+            return 0
+          fi
+          printf '%s\n' "$resp" | jq -r 'if has("private") then (.private | tostring) else "unknown" end'
+        }
+
+        SRC_PRIVATE="${INPUT_SOURCE_PRIVATE:-}"
+        if [ -z "$SRC_PRIVATE" ] && [ "${INPUT_DRY_RUN:-false}" != "true" ]; then
+          SRC_PRIVATE="$(resolve_gitea_private)"
+        fi
+
+        if [ "$SRC_PRIVATE" = "true" ] || { [ "${INPUT_DRY_RUN:-false}" != "true" ] && [ "$SRC_PRIVATE" = "unknown" ]; }; then
+          GH_PRIVATE="${INPUT_TARGET_PRIVATE:-}"
+          if [ -z "$GH_PRIVATE" ] && [ "${INPUT_DRY_RUN:-false}" != "true" ]; then
+            GH_PRIVATE="$(resolve_github_private)"
+          fi
+          if [ "$GH_PRIVATE" != "true" ]; then
+            echo "::error::Security violation: refusing to expose private repository '${REPO_SLUG}' (private=${SRC_PRIVATE}) to non-private GitHub mirror '${GH_REPO}' (private=${GH_PRIVATE:-false})."
+            exit 1
+          fi
+        fi
+
+        # Resolve release metadata and custom mirror notes
+        REL_TITLE="${PUBLISH_REL_TITLE:-${INPUT_TITLE:-${APP_NAME} ${TAG_NAME}}}"
+        IS_DRAFT="${PUBLISH_IS_DRAFT:-false}"
+        if [ "${INPUT_DRAFT:-false}" = "true" ]; then
+          IS_DRAFT="true"
+        fi
+        IS_PRERELEASE="${PUBLISH_IS_PRERELEASE:-false}"
+        if [ "${INPUT_PRERELEASE:-false}" = "true" ] || [[ "$SEMVER" == *-* ]]; then
+          IS_PRERELEASE="true"
+        fi
+
+        REL_BODY=""
+        if [ -n "${INPUT_GITHUB_MIRROR_BODY_FILE:-}" ]; then
+          if [ ! -f "${INPUT_GITHUB_MIRROR_BODY_FILE}" ]; then
+            echo "::error::github-mirror-body-file '${INPUT_GITHUB_MIRROR_BODY_FILE}' does not exist."
+            exit 1
+          fi
+          REL_BODY="$(cat "${INPUT_GITHUB_MIRROR_BODY_FILE}")"
+        elif [ -n "${PUBLISH_REL_BODY_PATH:-}" ] && [ -f "${PUBLISH_REL_BODY_PATH}" ]; then
+          REL_BODY="$(cat "${PUBLISH_REL_BODY_PATH}")"
+        elif [ -n "${INPUT_BODY:-}" ]; then
+          REL_BODY="${INPUT_BODY}"
+        elif [ -n "${INPUT_BODY_FILE:-}" ] && [ -f "${INPUT_BODY_FILE}" ]; then
+          REL_BODY="$(cat "${INPUT_BODY_FILE}")"
+        else
+          REL_BODY="## Release ${TAG_NAME}"$'\n\n'"Automated release ${TAG_NAME}"
+        fi
+
+        # Collect already-verified asset paths without recompiling or bypassing whitelist
+        MIRROR_ASSETS=()
+        if [ -n "${UPLOADED_ASSETS:-}" ]; then
+          while IFS= read -r bname || [ -n "$bname" ]; do
+            bname="$(printf '%s' "$bname" | tr -d '\r')"
+            [ -z "$bname" ] && continue
+            if [ -f "${ART_DIR}/${bname}" ]; then
+              MIRROR_ASSETS+=("${ART_DIR}/${bname}")
+            elif [ -n "${CHECKSUMS_PATH:-}" ] && [ "$(basename "$CHECKSUMS_PATH")" = "$bname" ] && [ -f "$CHECKSUMS_PATH" ]; then
+              MIRROR_ASSETS+=("$CHECKSUMS_PATH")
+            else
+              echo "::error::Verified asset '${bname}' missing from '${ART_DIR}'."
+              exit 1
+            fi
+          done <<< "$UPLOADED_ASSETS"
+        else
+          if [ -n "${CHECKSUMS_PATH:-}" ] && [ -f "${CHECKSUMS_PATH}" ]; then
+            while IFS= read -r line || [ -n "$line" ]; do
+              clean_line="$(printf '%s' "$line" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+              [ -z "$clean_line" ] || [[ "$clean_line" == \#* ]] && continue
+              fname="$(printf '%s' "$clean_line" | awk '{print $2}')"
+              fname="${fname#\*}"
+              fname="${fname#./}"
+              if [ -n "$fname" ] && [ -f "${ART_DIR}/${fname}" ]; then
+                MIRROR_ASSETS+=("${ART_DIR}/${fname}")
+              fi
+            done < "$CHECKSUMS_PATH"
+            MIRROR_ASSETS+=("$CHECKSUMS_PATH")
+          fi
+        fi
+
+        if [ "${#MIRROR_ASSETS[@]}" -eq 0 ]; then
+          echo "::error::No verified release assets resolved for GitHub mirroring."
+          exit 1
+        fi
+
+        if [ "${INPUT_DRY_RUN:-false}" = "true" ]; then
+          echo "--> [DRY-RUN] Prepared GitHub release mirror for ${GH_REPO} (${TAG_NAME}) with ${#MIRROR_ASSETS[@]} verified asset(s)."
+          echo "github-release-id=dry-run" >> "$GITHUB_OUTPUT"
+          echo "github-release-url=https://github.com/${GH_REPO}/releases/tag/${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        # Verify tag exists on GitHub; if missing due to async push-mirror lag, trigger sync and poll briefly
+        TAG_ENC="$(jq -rn --arg v "$TAG_NAME" '$v | @uri')"
+        GH_TAG_REF_URL="${GH_API_BASE}/repos/${GH_REPO}/git/ref/tags/${TAG_ENC}"
+        if ! curl -fsSL -K "$GH_AUTH_CFG" "$GH_TAG_REF_URL" >/dev/null 2>&1; then
+          echo "--> [GITHUB-MIRROR] Tag '${TAG_NAME}' not yet present on ${GH_REPO}; triggering Gitea push_mirrors-sync..."
+          if [ -n "$GITEA_AUTH_CFG" ]; then
+            curl -fsSL -X POST -K "$GITEA_AUTH_CFG" "${SERVER_URL}/api/v1/repos/${REPO_SLUG}/push_mirrors-sync" >/dev/null 2>&1 || true
+          fi
+          POLL_ATTEMPTS="${GITHUB_MIRROR_TAG_POLL_ATTEMPTS:-12}"
+          POLL_INTERVAL="${GITHUB_MIRROR_TAG_POLL_INTERVAL:-5}"
+          TAG_READY="false"
+          for ((attempt = 1; attempt <= POLL_ATTEMPTS; attempt++)); do
+            if [ "$POLL_INTERVAL" -gt 0 ] 2>/dev/null; then
+              sleep "$POLL_INTERVAL"
+            fi
+            if curl -fsSL -K "$GH_AUTH_CFG" "$GH_TAG_REF_URL" >/dev/null 2>&1; then
+              TAG_READY="true"
+              echo "--> [GITHUB-MIRROR] Tag '${TAG_NAME}' confirmed on ${GH_REPO} (attempt ${attempt}/${POLL_ATTEMPTS})."
+              break
+            fi
+          done
+          if [ "$TAG_READY" != "true" ]; then
+            echo "::error::Tag '${TAG_NAME}' was not found on GitHub mirror '${GH_REPO}' after triggering push_mirrors-sync and polling."
+            exit 1
+          fi
+        fi
+
+        # Idempotently create or update the GitHub Release
+        GH_EXISTING_JSON="$(curl -fsSL -K "$GH_AUTH_CFG" "${GH_API_BASE}/repos/${GH_REPO}/releases/tags/${TAG_ENC}" 2>/dev/null || true)"
+        GH_REL_ID=""
+        if [ -n "$GH_EXISTING_JSON" ]; then
+          GH_REL_ID="$(printf '%s' "$GH_EXISTING_JSON" | jq -r '.id // empty' 2>/dev/null || true)"
+        fi
+        if [ -z "$GH_REL_ID" ]; then
+          GH_LIST_JSON="$(curl -fsSL -K "$GH_AUTH_CFG" "${GH_API_BASE}/repos/${GH_REPO}/releases?per_page=30" 2>/dev/null || printf '[]')"
+          GH_REL_ID="$(printf '%s' "$GH_LIST_JSON" | jq -r --arg tag "$TAG_NAME" '[.[]? | select(.tag_name == $tag) | .id] | first // empty' 2>/dev/null || true)"
+        fi
+
+        GH_PAYLOAD_FILE="$(mktemp "${RUNNER_TEMP:-/tmp}/gh-release-payload.XXXXXX.json")"
+        jq -n \
+          --arg tag "$TAG_NAME" \
+          --arg name "$REL_TITLE" \
+          --arg body "$REL_BODY" \
+          --argjson draft "$IS_DRAFT" \
+          --argjson prerelease "$IS_PRERELEASE" \
+          '{tag_name: $tag, name: $name, body: $body, draft: $draft, prerelease: $prerelease}' > "$GH_PAYLOAD_FILE"
+
+        if [ -n "$GH_REL_ID" ]; then
+          echo "--> [GITHUB-MIRROR] Updating existing GitHub release ID ${GH_REL_ID} on ${GH_REPO} (${TAG_NAME})..."
+          GH_REL_RESP="$(curl -fsSL -X PATCH -K "$GH_AUTH_CFG" -H "Content-Type: application/json" --data-binary @"$GH_PAYLOAD_FILE" "${GH_API_BASE}/repos/${GH_REPO}/releases/${GH_REL_ID}")"
+        else
+          echo "--> [GITHUB-MIRROR] Creating GitHub release on ${GH_REPO} for tag ${TAG_NAME}..."
+          GH_REL_RESP="$(curl -fsSL -X POST -K "$GH_AUTH_CFG" -H "Content-Type: application/json" --data-binary @"$GH_PAYLOAD_FILE" "${GH_API_BASE}/repos/${GH_REPO}/releases")"
+          GH_REL_ID="$(printf '%s' "$GH_REL_RESP" | jq -r '.id // empty')"
+        fi
+        rm -f "$GH_PAYLOAD_FILE"
+        GH_PAYLOAD_FILE=""
+
+        if [ -z "$GH_REL_ID" ]; then
+          echo "::error::Failed to resolve GitHub release ID from API response."
+          exit 1
+        fi
+
+        GH_REL_HTML_URL="$(printf '%s' "$GH_REL_RESP" | jq -r '.html_url // empty')"
+        if [ -z "$GH_REL_HTML_URL" ]; then
+          GH_REL_HTML_URL="https://github.com/${GH_REPO}/releases/tag/${TAG_NAME}"
+        fi
+
+        GH_UPLOAD_URL="$(printf '%s' "$GH_REL_RESP" | jq -r '.upload_url // empty')"
+        GH_UPLOAD_URL="${GH_UPLOAD_URL%%\{*}"
+        if [ -z "$GH_UPLOAD_URL" ]; then
+          GH_UPLOAD_URL="${GH_UPLOAD_BASE}/repos/${GH_REPO}/releases/${GH_REL_ID}/assets"
+        fi
+
+        # Replace any conflicting asset with the same filename before uploading verified binary
+        GH_ASSETS_JSON="$(curl -fsSL -K "$GH_AUTH_CFG" "${GH_API_BASE}/repos/${GH_REPO}/releases/${GH_REL_ID}/assets?per_page=100" 2>/dev/null || printf '[]')"
+        for fpath in "${MIRROR_ASSETS[@]}"; do
+          bname="$(basename "$fpath")"
+          bname_enc="$(jq -rn --arg v "$bname" '$v | @uri')"
+          old_asset_id="$(printf '%s' "$GH_ASSETS_JSON" | jq -r --arg name "$bname" '[.[]? | select(.name == $name) | .id] | first // empty' 2>/dev/null || true)"
+          if [ -n "$old_asset_id" ]; then
+            curl -fsSL -X DELETE -K "$GH_AUTH_CFG" "${GH_API_BASE}/repos/${GH_REPO}/releases/assets/${old_asset_id}" >/dev/null 2>&1 || true
+          fi
+          case "$bname" in
+            *.json)
+              ctype="application/json"
+              ;;
+            *.txt|SHA256SUMS)
+              ctype="text/plain; charset=utf-8"
+              ;;
+            *)
+              ctype="application/octet-stream"
+              ;;
+          esac
+          echo "--> [GITHUB-MIRROR] Uploading verified asset to GitHub: ${bname}"
+          curl -fsSL -X POST -K "$GH_AUTH_CFG" \
+            -H "Content-Type: ${ctype}" \
+            --data-binary @"$fpath" \
+            "${GH_UPLOAD_URL}?name=${bname_enc}" >/dev/null
+        done
+
+        echo "github-release-id=${GH_REL_ID}" >> "$GITHUB_OUTPUT"
+        echo "github-release-url=${GH_REL_HTML_URL}" >> "$GITHUB_OUTPUT"
+        echo "--> [PASS] Mirrored release ${TAG_NAME} to github.com/${GH_REPO} (ID: ${GH_REL_ID}) with ${#MIRROR_ASSETS[@]} verified asset(s)."
