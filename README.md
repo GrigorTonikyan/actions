@@ -199,7 +199,7 @@ Reusable internal loopback TLS trust action that inspects `${GITHUB_SERVER_URL}`
 ---
 
 ### 10. `publish-release`
-Security-hardened composite action for whitelisted Gitea release publishing (`.tar.gz`, `.zip`, `.deb`, `.rpm`, `.AppImage`, `.exe`, `.msi`, `.dmg`, `.pkg`, `.whl`, `.cdx.json`, `SHA256SUMS.txt`, and checksum attestation files), `SHA256SUMS.txt` verification (blocking `0{64}` placeholder hashes), HTTP reachability checks, fail-closed private-repository isolation (`source-private` auto-detected via Gitea API so `private=true` repos cannot dispatch manifests or binary URLs into non-private `homebrew-tap`, `scoop-bucket`, or `winget-pkgs` targets), and automated multi-app/multi-binary package manager dispatch using per-repo SSH deploy keys or in-memory HTTP header authentication.
+Security-hardened composite action for whitelisted Gitea release publishing (`.tar.gz`, `.zip`, `.deb`, `.rpm`, `.AppImage`, `.exe`, `.msi`, `.dmg`, `.pkg`, `.whl`, `.cdx.json`, `SHA256SUMS.txt`, and checksum attestation files), `SHA256SUMS.txt` verification (blocking `0{64}` placeholder hashes), HTTP reachability checks, fail-closed private-repository isolation (`source-private` auto-detected via Gitea API so `private=true` repos cannot dispatch manifests or binary URLs into non-private `homebrew-tap`, `scoop-bucket`, `winget-pkgs`, or public GitHub mirror targets), automated multi-app/multi-binary package manager dispatch using per-repo SSH deploy keys or in-memory HTTP header authentication, and opt-in GitHub Release & verified asset mirroring (`mirror-github: "true"`) using `GITHUB_MIRROR_TOKEN`.
 
 ```yaml
 - name: Publish Release & Dispatch Package Manifests
@@ -217,8 +217,12 @@ Security-hardened composite action for whitelisted Gitea release publishing (`.t
     dispatch-scoop: "true"
     scoop-autoupdate: "true"
     dispatch-winget: "true"
+    mirror-github: "true" # optional: mirror verified assets to GitHub push mirror
+    # github-mirror-repo: "GrigorTonikyan/cddm" # optional override (auto-discovers from Gitea push_mirrors)
+    # github-mirror-body-file: "RELEASE_NOTES.md" # optional custom GitHub release notes
   env:
     GITEA_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN }}
+    GITHUB_MIRROR_TOKEN: ${{ secrets.GITHUB_MIRROR_TOKEN }}
     HOMEBREW_TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
     SCOOP_BUCKET_DEPLOY_KEY: ${{ secrets.SCOOP_BUCKET_DEPLOY_KEY }}
     WINGET_DEPLOY_KEY: ${{ secrets.WINGET_DEPLOY_KEY }}
@@ -231,6 +235,9 @@ Security-hardened composite action for whitelisted Gitea release publishing (`.t
 - `uploaded-assets`: Newline-separated list of uploaded binary asset filenames.
 - `dispatched-targets`: Comma-separated list of dispatched package manager targets (`homebrew`, `scoop`, `winget`).
 - `binaries`: Comma-separated list of resolved executable names written to package manifests.
+- `github-release-id`: Numeric ID of the mirrored GitHub release (empty when `mirror-github` is disabled).
+- `github-release-url`: HTML URL of the mirrored GitHub release (empty when `mirror-github` is disabled).
+- `github-mirror-repo`: Resolved GitHub `owner/repo` slug targeted for release mirroring.
 
 ### 11. `setup-registries`
 Configures private Gitea package registries cleanly across `uv` (`UV_INDEX_URL`, `UV_EXTRA_INDEX_URL`, `UV_PUBLISH_URL`), `npm`/`bun` (`NPM_CONFIG_REGISTRY`, scoped `@gt-dev:registry`, internal `cafile` with zero `strict-ssl=false`, `.bunfig.toml`), and `cargo` sparse index (`CARGO_REGISTRIES_GITEA_INDEX`) with TLS CA trust and zero credentials written to git-tracked workspace files.
@@ -331,7 +338,7 @@ The `examples/nextjs/` directory provides copy-ready Next.js + Bun SSoT referenc
 
 Every pull request and manual dispatch undergoes automated validation via `.gitea/workflows/validate.yaml`:
 1. **Gitleaks Secret Scan**: Enforces zero credentials or tokens in repository code.
-2. **Action Manifest, Container & Workflow Validation** (`scripts/validate-actions.sh` + modular `scripts/lib/*.sh`, `scripts/test-setup-cddm.sh`, `scripts/test-docker-build-push.sh`, and `scripts/test-publish-release.sh`): Verifies required keys, 40-character commit-SHA pinned third-party actions, zero hardcoded internal hostnames in composite manifests, `setup-cddm` always-latest default & `SHA256SUMS.txt` verification, `@sha256:` pinned container digests, `.dockerignore` coverage, zero `CWE-78` template injection in `run:` blocks, YAML block scalar & heredoc indentation integrity, zero-warning/pure-ASCII compliance, `<= 500` line modularity ceilings across scripts/workflows, non-redundant workflow triggers, and executes all unit test suites.
+2. **Action Manifest, Container & Workflow Validation** (`scripts/validate-actions.sh` + modular `scripts/lib/*.sh`, `scripts/test-setup-cddm.sh`, `scripts/test-docker-build-push.sh`, `scripts/test-publish-release.sh`, and `scripts/test-publish-release-mirror.sh`): Verifies required keys, 40-character commit-SHA pinned third-party actions, zero hardcoded internal hostnames in composite manifests, `setup-cddm` always-latest default & `SHA256SUMS.txt` verification, `@sha256:` pinned container digests, `.dockerignore` coverage, zero `CWE-78` template injection in `run:` blocks, YAML block scalar & heredoc indentation integrity, zero-warning/pure-ASCII compliance, `<= 500` line modularity ceilings across scripts/workflows, non-redundant workflow triggers, and executes all unit test suites.
 3. **CDDM Policy & Duplication Gate** (`self:gt-dev/actions/setup-cddm@v1` / `./setup-cddm` + `.cddmrules.toml`): Dynamically installs the latest `gt-dev/cddm` release and runs `cddm rules check --rules .cddmrules.toml --enforce-policies` and `cddm scan --no-ignore-tests --no-ignore-mocks --detect-type4 true --enforce-policies`.
 4. **PR Quality & Merge Gate**: Required status check blocking merges until all checks pass.
 
