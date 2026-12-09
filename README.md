@@ -41,7 +41,7 @@ Zero-deprecation composite checkout action wrapping SHA-pinned `actions/checkout
 - `commit`: Resolved commit SHA.
 
 ### 1. `setup-toolchains`
-Comprehensive workspace environment setup for Bun, Python, `uv` (v10), and Rust (`rustc`, `cargo`, `rustup` stable/nightly) with automatic fast-path detection of pre-baked toolchains in enterprise container images (`runner-toolchains`, `playwright-runner`, `bun-node-alpine`), dynamic internal TLS CA trust (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `CURL_CA_BUNDLE`), dependency caching (Bun, `uv`, Cargo), and optional `.next/cache` caching for Next.js projects.
+Comprehensive workspace environment setup for Bun, Python, `uv` (v10), and Rust (`rustc`, `cargo`, `rustup` stable/nightly, `sccache` compiler caching with shared `/var/cache/ci`) with automatic fast-path detection of pre-baked toolchains in enterprise container images (`runner-toolchains`, `playwright-runner`, `bun-node-alpine`), dynamic internal TLS CA trust (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `CURL_CA_BUNDLE`), dependency caching (Bun, `uv`, Cargo), and optional `.next/cache` caching for Next.js projects.
 
 ```yaml
 - name: Setup Toolchains
@@ -55,6 +55,8 @@ Comprehensive workspace environment setup for Bun, Python, `uv` (v10), and Rust 
     rust: "true"
     rust-toolchain: "stable" # or "nightly" / specific semver
     rust-components: "rustfmt,clippy"
+    sccache: "true" # auto-wires /opt/hostedtoolcache/sccache/sccache + /var/cache/ci
+    sccache-cache-size: "25G"
     cache: "true"
     nextjs-cache: "true" # optional: cache .next/cache across Next.js CI/E2E runs
     configure-tls-ca: "true"
@@ -69,6 +71,10 @@ Comprehensive workspace environment setup for Bun, Python, `uv` (v10), and Rust 
 - `python-skipped`: `"true"` when `actions/setup-python` was skipped via pre-baked container fast-path.
 - `rust-version`: Resolved `rustc` version active in `PATH`.
 - `rust-skipped`: `"true"` when `rustup` installation was skipped via pre-baked container fast-path.
+- `sccache-enabled`: `"true"` when `sccache` compiler caching (`RUSTC_WRAPPER`, `CARGO_INCREMENTAL=0`) is active.
+- `sccache-path`: Resolved path to the active `sccache` binary.
+- `sccache-dir`: Resolved `SCCACHE_DIR` cache directory (`/var/cache/ci/sccache` when mounted).
+- `xwin-cache-dir`: Resolved `XWIN_CACHE_DIR` cache directory (`/var/cache/ci/xwin` when mounted).
 - `prebaked-container`: `"true"` when running inside a pre-baked enterprise container image.
 
 ### 2. `gitleaks-scan`
@@ -264,12 +270,12 @@ Configures private Gitea package registries cleanly across `uv` (`UV_INDEX_URL`,
 ## Container Images
 
 ### `runner-toolchains` Container Image
-Unified pre-cached enterprise toolchain container image (`git.gt-web-dev.com/gt-dev/runner-toolchains:latest`) built on Ubuntu 24.04 Noble (`@sha256:` pinned) with Bun, Rust (`stable` and `nightly` with `rustfmt` and `clippy`), Astral `uv`, Python 3.13, Node.js LTS, Playwright browsers (`/ms-playwright`), C/C++/OpenSSL build dependencies (`build-essential`, `pkg-config`, `libssl-dev`, `patchelf`), and `/etc/dpkg/dpkg.cfg.d/force-unsafe-io` pre-installed. Paired with `setup-toolchains@v1` fast-path detection, this reduces per-job toolchain setup latency to near-zero.
+Unified pre-cached enterprise toolchain container image (`git.gt-web-dev.com/gt-dev/runner-toolchains:latest`) built on Ubuntu 24.04 Noble (`@sha256:` pinned) with Bun, Rust (`stable` and `nightly` with `rustfmt` and `clippy`), Mozilla `sccache` (`v0.21.0`), Astral `uv`, Python 3.13, Node.js LTS, Playwright browsers (`/ms-playwright`), C/C++/OpenSSL build dependencies (`build-essential`, `pkg-config`, `libssl-dev`, `patchelf`), and `/etc/dpkg/dpkg.cfg.d/force-unsafe-io` pre-installed. Paired with `setup-toolchains@v1` fast-path detection, this reduces per-job toolchain setup latency to near-zero.
 
 - **Registry Image Tags**:
   - `git.gt-web-dev.com/gt-dev/runner-toolchains:latest`
-  - `git.gt-web-dev.com/gt-dev/runner-toolchains:v1.1.0`
-  - `git.gt-web-dev.com/gt-dev/runner-toolchains:1.1.0`
+  - `git.gt-web-dev.com/gt-dev/runner-toolchains:v1.2.0`
+  - `git.gt-web-dev.com/gt-dev/runner-toolchains:1.2.0`
 - **SSoT Versioning**: Version and pinned digests are centrally declared in `containers/runner-toolchains/VERSIONS` and published via `.gitea/workflows/publish-runner-toolchains.yaml`.
 
 ```yaml
@@ -338,7 +344,7 @@ The `examples/nextjs/` directory provides copy-ready Next.js + Bun SSoT referenc
 
 Every pull request and manual dispatch undergoes automated validation via `.gitea/workflows/validate.yaml`:
 1. **Gitleaks Secret Scan**: Enforces zero credentials or tokens in repository code.
-2. **Action Manifest, Container & Workflow Validation** (`scripts/validate-actions.sh` + modular `scripts/lib/*.sh`, `scripts/test-setup-cddm.sh`, `scripts/test-docker-build-push.sh`, `scripts/test-publish-release.sh`, and `scripts/test-publish-release-mirror.sh`): Verifies required keys, 40-character commit-SHA pinned third-party actions, zero hardcoded internal hostnames in composite manifests, `setup-cddm` always-latest default & `SHA256SUMS.txt` verification, `@sha256:` pinned container digests, `.dockerignore` coverage, zero `CWE-78` template injection in `run:` blocks, YAML block scalar & heredoc indentation integrity, zero-warning/pure-ASCII compliance, `<= 500` line modularity ceilings across scripts/workflows, non-redundant workflow triggers, and executes all unit test suites.
+2. **Action Manifest, Container & Workflow Validation** (`scripts/validate-actions.sh` + modular `scripts/lib/*.sh`, `scripts/test-setup-cddm.sh`, `scripts/test-setup-toolchains.sh`, `scripts/test-docker-build-push.sh`, `scripts/test-publish-release.sh`, and `scripts/test-publish-release-mirror.sh`): Verifies required keys, 40-character commit-SHA pinned third-party actions, zero hardcoded internal hostnames in composite manifests, `setup-cddm` always-latest default & `SHA256SUMS.txt` verification, `@sha256:` pinned container digests, `.dockerignore` coverage, zero `CWE-78` template injection in `run:` blocks, YAML block scalar & heredoc indentation integrity, zero-warning/pure-ASCII compliance, `<= 500` line modularity ceilings across scripts/workflows, non-redundant workflow triggers, and executes all unit test suites.
 3. **CDDM Policy & Duplication Gate** (`self:gt-dev/actions/setup-cddm@v1` / `./setup-cddm` + `.cddmrules.toml`): Dynamically installs the latest `gt-dev/cddm` release and runs `cddm rules check --rules .cddmrules.toml --enforce-policies` and `cddm scan --no-ignore-tests --no-ignore-mocks --detect-type4 true --enforce-policies`.
 4. **PR Quality & Merge Gate**: Required status check blocking merges until all checks pass.
 

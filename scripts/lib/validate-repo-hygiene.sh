@@ -114,6 +114,14 @@ validate_containers_and_ignores() {
       echo "::error file=$rt_dockerfile::Default ARG UV_VERSION does not match UV_VERSION in $rt_versions"
       FAILED=1
     fi
+    if ! grep -q "ARG SCCACHE_VERSION=${SCCACHE_VERSION}" "$rt_dockerfile"; then
+      echo "::error file=$rt_dockerfile::Default ARG SCCACHE_VERSION does not match SCCACHE_VERSION in $rt_versions"
+      FAILED=1
+    fi
+    if ! grep -q "sccache --version" "$rt_dockerfile"; then
+      echo "::error file=$rt_dockerfile::Dockerfile must verify pre-baked sccache binary"
+      FAILED=1
+    fi
     if [ -n "${pw_ver:-}" ] && [ "${PLAYWRIGHT_VERSION:-}" != "${pw_ver}" ]; then
       echo "::error file=$rt_versions::PLAYWRIGHT_VERSION (${PLAYWRIGHT_VERSION:-unset}) must match containers/playwright/PLAYWRIGHT_VERSION (${pw_ver})"
       FAILED=1
@@ -130,7 +138,7 @@ validate_containers_and_ignores() {
       echo "::error file=$rt_dockerfile::Dockerfile must write /etc/gt-runner-toolchains manifest"
       FAILED=1
     fi
-    echo "    Verified Enterprise Toolchain Runner SSoT (v${RUNNER_TOOLCHAINS_VERSION}, Bun ${BUN_VERSION}, uv ${UV_VERSION}, Python ${PYTHON_VERSION}, Rust ${RUST_DEFAULT_TOOLCHAIN}/${RUST_NIGHTLY_TOOLCHAIN})."
+    echo "    Verified Enterprise Toolchain Runner SSoT (v${RUNNER_TOOLCHAINS_VERSION}, Bun ${BUN_VERSION}, uv ${UV_VERSION}, Python ${PYTHON_VERSION}, Rust ${RUST_DEFAULT_TOOLCHAIN}/${RUST_NIGHTLY_TOOLCHAIN}, sccache ${SCCACHE_VERSION})."
   fi
 }
 

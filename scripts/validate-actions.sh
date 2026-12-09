@@ -25,6 +25,7 @@ validate_ascii_and_modularity
 echo "--> [7/7] Running setup-cddm, docker-build-push, and publish-release unit test suites..."
 for suite in \
   "./scripts/test-setup-cddm.sh" \
+  "./scripts/test-setup-toolchains.sh" \
   "./scripts/test-docker-build-push.sh" \
   "./scripts/test-publish-release.sh" \
   "./scripts/test-publish-release-mirror.sh"; do

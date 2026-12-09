@@ -64,10 +64,13 @@ jobs:
             echo "PYTHON_VERSION=${PYTHON_VERSION}"
             echo "RUST_DEFAULT_TOOLCHAIN=${RUST_DEFAULT_TOOLCHAIN}"
             echo "RUST_NIGHTLY_TOOLCHAIN=${RUST_NIGHTLY_TOOLCHAIN}"
+            echo "SCCACHE_VERSION=${SCCACHE_VERSION}"
+            echo "SCCACHE_SHA256_X64=${SCCACHE_SHA256_X64}"
+            echo "SCCACHE_SHA256_ARM64=${SCCACHE_SHA256_ARM64}"
             echo "EOF_ARGS"
           } >> "$GITHUB_OUTPUT"
 
-          echo "[INFO] Resolved runner-toolchains SSoT v${RUNNER_TOOLCHAINS_VERSION} (Bun ${BUN_VERSION}, uv ${UV_VERSION}, Python ${PYTHON_VERSION}, Rust ${RUST_DEFAULT_TOOLCHAIN}/${RUST_NIGHTLY_TOOLCHAIN}, Playwright ${PLAYWRIGHT_VERSION})"
+          echo "[INFO] Resolved runner-toolchains SSoT v${RUNNER_TOOLCHAINS_VERSION} (Bun ${BUN_VERSION}, uv ${UV_VERSION}, Python ${PYTHON_VERSION}, Rust ${RUST_DEFAULT_TOOLCHAIN}/${RUST_NIGHTLY_TOOLCHAIN}, sccache ${SCCACHE_VERSION}, Playwright ${PLAYWRIGHT_VERSION})"
 
       - name: Validate Registry Credentials
         shell: bash

@@ -41,6 +41,14 @@ inputs:
     description: "Enable Cargo registry and git dependency caching when rust=true and cache=true"
     required: false
     default: "true"
+  sccache:
+    description: "Configure sccache Rust compiler caching when rust=true (auto-detects /opt/hostedtoolcache/sccache/sccache, /opt/sccache/sccache, or PATH)"
+    required: false
+    default: "true"
+  sccache-cache-size:
+    description: "Maximum local sccache disk cache size (defaults to 25G)"
+    required: false
+    default: "25G"
   cache:
     description: "Enable dependency caching"
     required: false
@@ -87,6 +95,18 @@ outputs:
   rust-skipped:
     description: "Whether rustup installation was skipped due to pre-installed Rust toolchain detection"
     value: ${{ steps.detect-rust.outputs.skip }}
+  sccache-enabled:
+    description: "Whether sccache compiler caching was configured for Rust builds"
+    value: ${{ steps.setup-sccache.outputs.enabled }}
+  sccache-path:
+    description: "Resolved path to active sccache binary"
+    value: ${{ steps.setup-sccache.outputs.path }}
+  sccache-dir:
+    description: "Resolved SCCACHE_DIR cache directory"
+    value: ${{ steps.setup-sccache.outputs.dir }}
+  xwin-cache-dir:
+    description: "Resolved XWIN_CACHE_DIR cache directory when persistent CI cache is mounted"
+    value: ${{ steps.setup-sccache.outputs.xwin-dir }}
   prebaked-container:
     description: "Whether execution inside a pre-baked enterprise container image was detected"
     value: ${{ steps.detect-bun.outputs.prebaked }}
@@ -403,6 +423,97 @@ runs:
         RUST_VER="$(rustc --version | awk '{print $2}' | tr -d ' \r\n')"
         echo "version=${RUST_VER}" >> "$GITHUB_OUTPUT"
         echo "--> [RUST] Configured Rust ${RUST_VER} (${REQ_TC})."
+
+    - name: Configure sccache & Shared Rust CI Cache
+      id: setup-sccache
+      if: ${{ inputs.rust == 'true' }}
+      shell: bash
+      env:
+        INPUT_SCCACHE: ${{ inputs.sccache }}
+        INPUT_SCCACHE_CACHE_SIZE: ${{ inputs.sccache-cache-size }}
+      run: |
+        set -euo pipefail
+
+        if [ "${INPUT_SCCACHE:-true}" != "true" ]; then
+          echo "enabled=false" >> "$GITHUB_OUTPUT"
+          echo "path=" >> "$GITHUB_OUTPUT"
+          echo "dir=" >> "$GITHUB_OUTPUT"
+          echo "xwin-dir=" >> "$GITHUB_OUTPUT"
+          echo "--> [SCCACHE] Disabled (sccache != true); skipping."
+          exit 0
+        fi
+
+        HOSTED_SCCACHE="${GT_HOSTED_SCCACHE:-/opt/hostedtoolcache/sccache/sccache}"
+        SCCACHE_BIN=""
+        if [ -x "$HOSTED_SCCACHE" ]; then
+          SCCACHE_BIN="$HOSTED_SCCACHE"
+        elif command -v sccache >/dev/null 2>&1; then
+          SCCACHE_BIN="$(command -v sccache)"
+        else
+          for candidate in /opt/sccache/sccache /usr/local/bin/sccache "${HOME}/.cargo/bin/sccache" "${HOME}/.local/bin/sccache"; do
+            if [ -x "$candidate" ]; then
+              SCCACHE_BIN="$candidate"
+              break
+            fi
+          done
+        fi
+
+        if [ -z "$SCCACHE_BIN" ]; then
+          echo "::warning::sccache requested for rust=true, but no sccache binary was found at ${HOSTED_SCCACHE}, /opt/sccache/sccache, or in PATH; skipping RUSTC_WRAPPER."
+          echo "enabled=false" >> "$GITHUB_OUTPUT"
+          echo "path=" >> "$GITHUB_OUTPUT"
+          echo "dir=" >> "$GITHUB_OUTPUT"
+          echo "xwin-dir=" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        SCCACHE_BIN_DIR="$(dirname "$SCCACHE_BIN")"
+        case ":${PATH}:" in
+          *":${SCCACHE_BIN_DIR}:"*) ;;
+          *)
+            echo "$SCCACHE_BIN_DIR" >> "$GITHUB_PATH"
+            export PATH="${SCCACHE_BIN_DIR}:${PATH}"
+            ;;
+        esac
+
+        CI_CACHE_ROOT="${GT_CI_CACHE_ROOT:-/var/cache/ci}"
+        RESOLVED_SCCACHE_DIR=""
+        if [ -n "${SCCACHE_DIR:-}" ] && mkdir -p "${SCCACHE_DIR}" 2>/dev/null && [ -w "${SCCACHE_DIR}" ]; then
+          RESOLVED_SCCACHE_DIR="${SCCACHE_DIR}"
+        elif [ -d "$CI_CACHE_ROOT" ] && [ -w "$CI_CACHE_ROOT" ] && mkdir -p "${CI_CACHE_ROOT}/sccache" 2>/dev/null && [ -w "${CI_CACHE_ROOT}/sccache" ]; then
+          RESOLVED_SCCACHE_DIR="${CI_CACHE_ROOT}/sccache"
+        else
+          RESOLVED_SCCACHE_DIR="${HOME}/.cache/sccache"
+          mkdir -p "$RESOLVED_SCCACHE_DIR"
+        fi
+
+        RESOLVED_XWIN_DIR=""
+        if [ -n "${XWIN_CACHE_DIR:-}" ]; then
+          mkdir -p "${XWIN_CACHE_DIR}" 2>/dev/null || true
+          RESOLVED_XWIN_DIR="${XWIN_CACHE_DIR}"
+        elif [ -d "$CI_CACHE_ROOT" ] && [ -w "$CI_CACHE_ROOT" ] && mkdir -p "${CI_CACHE_ROOT}/xwin" 2>/dev/null && [ -w "${CI_CACHE_ROOT}/xwin" ]; then
+          RESOLVED_XWIN_DIR="${CI_CACHE_ROOT}/xwin"
+        fi
+
+        RESOLVED_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-${INPUT_SCCACHE_CACHE_SIZE:-25G}}"
+
+        {
+          echo "RUSTC_WRAPPER=${SCCACHE_BIN}"
+          echo "CARGO_INCREMENTAL=0"
+          echo "SCCACHE_DIR=${RESOLVED_SCCACHE_DIR}"
+          echo "SCCACHE_CACHE_SIZE=${RESOLVED_CACHE_SIZE}"
+          if [ -n "$RESOLVED_XWIN_DIR" ]; then
+            echo "XWIN_CACHE_DIR=${RESOLVED_XWIN_DIR}"
+          fi
+        } >> "$GITHUB_ENV"
+
+        echo "enabled=true" >> "$GITHUB_OUTPUT"
+        echo "path=${SCCACHE_BIN}" >> "$GITHUB_OUTPUT"
+        echo "dir=${RESOLVED_SCCACHE_DIR}" >> "$GITHUB_OUTPUT"
+        echo "xwin-dir=${RESOLVED_XWIN_DIR}" >> "$GITHUB_OUTPUT"
+
+        echo "--> [SCCACHE] Configured RUSTC_WRAPPER=${SCCACHE_BIN} (SCCACHE_DIR=${RESOLVED_SCCACHE_DIR}, size=${RESOLVED_CACHE_SIZE}${RESOLVED_XWIN_DIR:+, XWIN_CACHE_DIR=${RESOLVED_XWIN_DIR}}, CARGO_INCREMENTAL=0)"
+        SCCACHE_DIR="$RESOLVED_SCCACHE_DIR" SCCACHE_CACHE_SIZE="$RESOLVED_CACHE_SIZE" "$SCCACHE_BIN" --show-stats || true
 
     - name: Cache Cargo Registry & Git Dependencies
       if: ${{ inputs.rust == 'true' && inputs.cache == 'true' && inputs.cargo-cache == 'true' && hashFiles('**/Cargo.lock') != '' }}
