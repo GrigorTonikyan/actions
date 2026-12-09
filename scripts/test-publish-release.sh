@@ -13,29 +13,11 @@ fi
 TMP_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TMP_ROOT"' EXIT
 
-DISPATCH_SCRIPT="${TMP_ROOT}/dispatch.sh"
-awk '
-  BEGIN { in_dispatch = 0; in_run = 0 }
-  /^    - name: Verify Binary Asset URLs & Dispatch Package Manager Manifests/ { in_dispatch = 1; next }
-  in_dispatch && /^    - name: / { exit }
-  in_dispatch && /^      run: \|/ { in_run = 1; next }
-  in_dispatch && in_run {
-    sub(/\r$/, "")
-    if ($0 ~ /^    - name: / || $0 ~ /^      [a-zA-Z0-9_-]+:/) {
-      exit
-    }
-    sub(/^        /, "")
-    print
-  }
-' "$ACTION_FILE" > "$DISPATCH_SCRIPT"
-
-if [ ! -s "$DISPATCH_SCRIPT" ]; then
-  echo "[FAIL] Failed to extract dispatch script from ${ACTION_FILE}"
-  exit 1
-fi
-
 # shellcheck source=scripts/lib/test-assertions.sh
 source "${SCRIPT_DIR}/lib/test-assertions.sh"
+
+DISPATCH_SCRIPT="${TMP_ROOT}/dispatch.sh"
+extract_action_step "$ACTION_FILE" "Verify Binary Asset URLs & Dispatch Package Manager Manifests" "$DISPATCH_SCRIPT"
 
 run_dispatch_case() {
   local case_dir="${TMP_ROOT}/case-${RANDOM}-${RANDOM}"

@@ -117,3 +117,40 @@ exit 22
 EOF
   chmod +x "${mock_bin}/curl"
 }
+
+exec_mirror_case() {
+  local tmp_root="$1"
+  local mock_bin="$2"
+  local mirror_script="$3"
+  local case_dir="${tmp_root}/case-${RANDOM}-${RANDOM}"
+  mkdir -p "${case_dir}/tmp" "${case_dir}/dist" "${case_dir}/state"
+  : > "${case_dir}/output"; : > "${case_dir}/http.log"; : > "${case_dir}/curl-args.log"; : > "${case_dir}/curl-cfg.log"
+  LAST_CASE_DIR="$case_dir"
+
+  printf 'binary-payload' > "${case_dir}/dist/cddm-v4.15.0-x86_64-unknown-linux-gnu.tar.gz"
+  printf 'b222222222222222222222222222222222222222222222222222222222222222  cddm-v4.15.0-x86_64-unknown-linux-gnu.tar.gz\n' > "${case_dir}/dist/SHA256SUMS.txt"
+  printf '## Release Notes\n- Initial verified build\n' > "${case_dir}/tmp/default-body.md"
+
+  local rc=0
+  (
+    export PATH="${mock_bin}:${PATH}" RUNNER_TEMP="${case_dir}/tmp" GITHUB_OUTPUT="${case_dir}/output"
+    export MOCK_STATE_DIR="${case_dir}/state" MOCK_HTTP_LOG="${case_dir}/http.log"
+    export MOCK_CURL_ARGS_LOG="${case_dir}/curl-args.log" MOCK_CURL_CFG_LOG="${case_dir}/curl-cfg.log"
+    export GITHUB_MIRROR_API_URL="https://api.github.example" GITHUB_MIRROR_UPLOAD_URL="https://uploads.github.example"
+    export GITHUB_MIRROR_TAG_POLL_ATTEMPTS="${GITHUB_MIRROR_TAG_POLL_ATTEMPTS:-2}" GITHUB_MIRROR_TAG_POLL_INTERVAL="0"
+    export GITHUB_MIRROR_TOKEN="${GITHUB_MIRROR_TOKEN-}" GITEA_TOKEN="${GITEA_TOKEN:-gitea-test-token}" GITHUB_TOKEN="${GITHUB_TOKEN:-gitea-job-token}"
+    export INPUT_MIRROR_GITHUB="${INPUT_MIRROR_GITHUB:-true}" INPUT_GITHUB_MIRROR_REPO="${INPUT_GITHUB_MIRROR_REPO:-}"
+    export INPUT_GITHUB_MIRROR_BODY_FILE="${INPUT_GITHUB_MIRROR_BODY_FILE:-}" INPUT_DRY_RUN="${INPUT_DRY_RUN:-false}"
+    export INPUT_SOURCE_PRIVATE="${INPUT_SOURCE_PRIVATE:-}" INPUT_TARGET_PRIVATE="${INPUT_TARGET_PRIVATE:-}"
+    export INPUT_ARTIFACTS_DIR="${case_dir}/dist" CHECKSUMS_PATH="${case_dir}/dist/SHA256SUMS.txt" PUBLISH_ART_DIR="${case_dir}/dist"
+    export UPLOADED_ASSETS="${UPLOADED_ASSETS:-$'cddm-v4.15.0-x86_64-unknown-linux-gnu.tar.gz\nSHA256SUMS.txt'}"
+    export PUBLISH_REL_TITLE="cddm v4.15.0" PUBLISH_REL_BODY_PATH="${case_dir}/tmp/default-body.md"
+    export PUBLISH_IS_DRAFT="false" PUBLISH_IS_PRERELEASE="false" APP_NAME="cddm" SEMVER="4.15.0" TAG_NAME="v4.15.0"
+    export SERVER_URL="https://example.invalid" REPO_OWNER="gt-dev" REPO_NAME="cddm"
+    export MOCK_PUSH_MIRRORS_JSON="${MOCK_PUSH_MIRRORS_JSON:-[]}" MOCK_GITEA_PRIVATE="${MOCK_GITEA_PRIVATE:-false}"
+    export MOCK_GH_PRIVATE="${MOCK_GH_PRIVATE:-false}" MOCK_TAG_SYNC_REQUIRED="${MOCK_TAG_SYNC_REQUIRED:-false}"
+    export MOCK_EXISTING_GH_REL_ID="${MOCK_EXISTING_GH_REL_ID:-}" MOCK_GH_ASSETS_JSON="${MOCK_GH_ASSETS_JSON:-[]}"
+    bash "$mirror_script"
+  ) > "${case_dir}/log" 2>&1 || rc=$?
+  return "$rc"
+}

@@ -1,5 +1,30 @@
 #!/usr/bin/env bash
 
+extract_action_step() {
+  local action_file="$1"
+  local step_name="$2"
+  local out_script="$3"
+  awk -v target="$step_name" '
+    BEGIN { in_step = 0; in_run = 0 }
+    index($0, "    - name: " target) == 1 { in_step = 1; next }
+    in_step && /^    - name: / { exit }
+    in_step && /^      run: \|/ { in_run = 1; next }
+    in_step && in_run {
+      sub(/\r$/, "")
+      if ($0 ~ /^    - name: / || $0 ~ /^      [a-zA-Z0-9_-]+:/) {
+        exit
+      }
+      sub(/^        /, "")
+      print
+    }
+  ' "$action_file" > "$out_script"
+
+  if [ ! -s "$out_script" ]; then
+    echo "[FAIL] Failed to extract step '${step_name}' from ${action_file}"
+    exit 1
+  fi
+}
+
 get_gh_output() {
   local file="$1"
   local key="$2"
