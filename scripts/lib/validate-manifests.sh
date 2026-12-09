@@ -80,7 +80,7 @@ validate_composite_manifests() {
         fi
       done
     elif [[ "$action_file" == *"publish-release"* ]]; then
-      for req_token in "setup-tls-ca" "0{64}" "GIT_TERMINAL_PROMPT=0" "GCM_INTERACTIVE=never" "dispatch-homebrew" "dispatch-scoop" "dispatch-winget" "extra-binaries" "scoop-autoupdate" "mirror-github" "GITHUB_MIRROR_TOKEN"; do
+      for req_token in "setup-tls-ca" "0{64}" "GIT_TERMINAL_PROMPT=0" "GCM_INTERACTIVE=never" "dispatch-homebrew" "dispatch-scoop" "dispatch-winget" "extra-binaries" "scoop-autoupdate" "mirror-github" "GH_MIRROR_TOKEN"; do
         if ! grep -q "$req_token" "$action_file"; then
           echo "::error file=$action_file::publish-release missing required marker '${req_token}'"
           FAILED=1

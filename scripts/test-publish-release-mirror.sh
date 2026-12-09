@@ -37,18 +37,19 @@ assert_eq "$(get_gh_output "${LAST_CASE_DIR}/output" "github-mirror-repo")" "" "
 assert_eq "$(wc -l < "${LAST_CASE_DIR}/http.log" | tr -d ' ')" "0" "Case 1 zero HTTP calls"
 echo "    [PASS] Case 1: mirror-github=false skips cleanly with zero HTTP calls"
 
-# Case 2: Missing GITHUB_MIRROR_TOKEN fails loudly even when Gitea GITHUB_TOKEN exists
+# Case 2: Missing GH_MIRROR_TOKEN and GITHUB_MIRROR_TOKEN fails loudly even when Gitea GITHUB_TOKEN exists
 case2_rc=0
-GITHUB_MIRROR_TOKEN="" INPUT_MIRROR_GITHUB="true" run_mirror_case || case2_rc=$?
+GH_MIRROR_TOKEN="" GITHUB_MIRROR_TOKEN="" INPUT_MIRROR_GITHUB="true" run_mirror_case || case2_rc=$?
 if [ "$case2_rc" -eq 0 ]; then
-  echo "[FAIL] Case 2: expected missing GITHUB_MIRROR_TOKEN to fail"
+  echo "[FAIL] Case 2: expected missing GH_MIRROR_TOKEN to fail"
   exit 1
 fi
-assert_contains "$(cat "${LAST_CASE_DIR}/log")" "GITHUB_MIRROR_TOKEN" "Case 2 error mentions GITHUB_MIRROR_TOKEN"
-echo "    [PASS] Case 2: missing GITHUB_MIRROR_TOKEN fails loudly"
+assert_contains "$(cat "${LAST_CASE_DIR}/log")" "GH_MIRROR_TOKEN" "Case 2 error mentions GH_MIRROR_TOKEN"
+echo "    [PASS] Case 2: missing GH_MIRROR_TOKEN / GITHUB_MIRROR_TOKEN fails loudly"
 
-# Case 3: Auto-discovery from push_mirrors, release creation, asset upload, and -K token isolation
-GITHUB_MIRROR_TOKEN="ghp-secret-mirror-token" \
+# Case 3: Auto-discovery from push_mirrors, release creation, asset upload, and -K token isolation via GH_MIRROR_TOKEN
+GH_MIRROR_TOKEN="ghp-secret-mirror-token" \
+  GITHUB_MIRROR_TOKEN="" \
   MOCK_PUSH_MIRRORS_JSON='[{"remote_address":"https://github.com/GrigorTonikyan/cddm.git"}]' \
   run_mirror_case
 assert_eq "$(get_gh_output "${LAST_CASE_DIR}/output" "github-mirror-repo")" "GrigorTonikyan/cddm" "Case 3 auto-discovered repo"
@@ -113,6 +114,7 @@ echo "    [PASS] Case 6: missing custom body file and missing push mirror fail l
 
 # Case 7: Dry-run normalizes URL override without network mutations
 INPUT_DRY_RUN="true" \
+  GH_MIRROR_TOKEN="" \
   GITHUB_MIRROR_TOKEN="" \
   INPUT_GITHUB_MIRROR_REPO="https://github.com/GrigorTonikyan/actions.git" \
   run_mirror_case
@@ -120,5 +122,14 @@ assert_eq "$(get_gh_output "${LAST_CASE_DIR}/output" "github-mirror-repo")" "Gri
 assert_eq "$(get_gh_output "${LAST_CASE_DIR}/output" "github-release-id")" "dry-run" "Case 7 dry-run id"
 assert_eq "$(wc -l < "${LAST_CASE_DIR}/http.log" | tr -d ' ')" "0" "Case 7 zero HTTP calls in dry-run"
 echo "    [PASS] Case 7: dry-run normalizes URL override with zero network mutations"
+
+# Case 8: Legacy GITHUB_MIRROR_TOKEN fallback remains supported when GH_MIRROR_TOKEN is unset
+GH_MIRROR_TOKEN="" \
+  GITHUB_MIRROR_TOKEN="ghp-legacy-fallback-token" \
+  MOCK_PUSH_MIRRORS_JSON='[{"remote_address":"https://github.com/GrigorTonikyan/cddm.git"}]' \
+  run_mirror_case
+assert_eq "$(get_gh_output "${LAST_CASE_DIR}/output" "github-release-id")" "777" "Case 8 fallback created release id"
+assert_contains "$(cat "${LAST_CASE_DIR}/curl-cfg.log")" "Authorization: Bearer ghp-legacy-fallback-token" "Case 8 fallback token via -K"
+echo "    [PASS] Case 8: GITHUB_MIRROR_TOKEN fallback works when GH_MIRROR_TOKEN is unset"
 
 echo "[PASS] All publish-release GitHub mirroring tests passed!"

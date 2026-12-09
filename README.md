@@ -205,7 +205,7 @@ Reusable internal loopback TLS trust action that inspects `${GITHUB_SERVER_URL}`
 ---
 
 ### 10. `publish-release`
-Security-hardened composite action for whitelisted Gitea release publishing (`.tar.gz`, `.zip`, `.deb`, `.rpm`, `.AppImage`, `.exe`, `.msi`, `.dmg`, `.pkg`, `.whl`, `.cdx.json`, `SHA256SUMS.txt`, and checksum attestation files), `SHA256SUMS.txt` verification (blocking `0{64}` placeholder hashes), HTTP reachability checks, fail-closed private-repository isolation (`source-private` auto-detected via Gitea API so `private=true` repos cannot dispatch manifests or binary URLs into non-private `homebrew-tap`, `scoop-bucket`, `winget-pkgs`, or public GitHub mirror targets), automated multi-app/multi-binary package manager dispatch using per-repo SSH deploy keys or in-memory HTTP header authentication, and opt-in GitHub Release & verified asset mirroring (`mirror-github: "true"`) using `GITHUB_MIRROR_TOKEN`.
+Security-hardened composite action for whitelisted Gitea release publishing (`.tar.gz`, `.zip`, `.deb`, `.rpm`, `.AppImage`, `.exe`, `.msi`, `.dmg`, `.pkg`, `.whl`, `.cdx.json`, `SHA256SUMS.txt`, and checksum attestation files), `SHA256SUMS.txt` verification (blocking `0{64}` placeholder hashes), HTTP reachability checks, fail-closed private-repository isolation (`source-private` auto-detected via Gitea API so `private=true` repos cannot dispatch manifests or binary URLs into non-private `homebrew-tap`, `scoop-bucket`, `winget-pkgs`, or public GitHub mirror targets), automated multi-app/multi-binary package manager dispatch using per-repo SSH deploy keys or in-memory HTTP header authentication, and opt-in GitHub Release & verified asset mirroring (`mirror-github: "true"`) using `GH_MIRROR_TOKEN` (with `GITHUB_MIRROR_TOKEN` fallback).
 
 ```yaml
 - name: Publish Release & Dispatch Package Manifests
@@ -228,7 +228,7 @@ Security-hardened composite action for whitelisted Gitea release publishing (`.t
     # github-mirror-body-file: "RELEASE_NOTES.md" # optional custom GitHub release notes
   env:
     GITEA_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN }}
-    GITHUB_MIRROR_TOKEN: ${{ secrets.GITHUB_MIRROR_TOKEN }}
+    GH_MIRROR_TOKEN: ${{ secrets.GH_MIRROR_TOKEN }} # Gitea forbids GITHUB_* secret names; GITHUB_MIRROR_TOKEN also supported as env fallback
     HOMEBREW_TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
     SCOOP_BUCKET_DEPLOY_KEY: ${{ secrets.SCOOP_BUCKET_DEPLOY_KEY }}
     WINGET_DEPLOY_KEY: ${{ secrets.WINGET_DEPLOY_KEY }}
