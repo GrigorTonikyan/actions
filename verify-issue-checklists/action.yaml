@@ -1,0 +1,368 @@
+name: "Verify Linked Issue Checklists (SSoT)"
+description: "Verifies linked Gitea closing issues have zero unchecked Markdown acceptance criteria checklist items before PR merge"
+inputs:
+  token:
+    description: "Gitea API token passed strictly via curl config header (defaults to github.token)"
+    required: false
+    default: "${{ github.token }}"
+  server-url:
+    description: "Gitea server base URL (defaults to github.server_url)"
+    required: false
+    default: "${{ github.server_url }}"
+  repository:
+    description: "Target owner/repository slug (defaults to github.repository)"
+    required: false
+    default: "${{ github.repository }}"
+  pr-number:
+    description: "Optional explicit pull request number (auto-detected from pull_request event context)"
+    required: false
+    default: ""
+  head-ref:
+    description: "Optional explicit head branch name (defaults to github.head_ref)"
+    required: false
+    default: "${{ github.head_ref }}"
+  issues:
+    description: "Optional comma- or newline-separated explicit issue numbers overriding PR/branch discovery"
+    required: false
+    default: ""
+  require-linked-issue:
+    description: "Fail when no linked closing issue is discovered in PR title, body, commits, or branch name"
+    required: false
+    default: "true"
+  skip-on-workflow-dispatch:
+    description: "Skip cleanly on workflow_dispatch runs without PR or explicit issue context"
+    required: false
+    default: "true"
+  configure-tls-ca:
+    description: "Configure internal loopback TLS CA trust via setup-tls-ca@v1"
+    required: false
+    default: "true"
+
+outputs:
+  verified-issues:
+    description: "Comma-separated ascending list of verified issue numbers"
+    value: ${{ steps.verify.outputs.verified-issues }}
+  unchecked-count:
+    description: "Total number of unchecked acceptance criteria items across linked issues"
+    value: ${{ steps.verify.outputs.unchecked-count }}
+  skipped:
+    description: "Whether verification was skipped (e.g. workflow_dispatch without PR/issue context)"
+    value: ${{ steps.verify.outputs.skipped }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Configure Internal Loopback TLS CA Trust
+      if: ${{ inputs.configure-tls-ca == 'true' }}
+      uses: self:gt-dev/actions/setup-tls-ca@v1
+      with:
+        server-url: ${{ inputs.server-url }}
+
+    - name: Verify Linked Issue Acceptance Criteria Checklists
+      id: verify
+      shell: bash
+      env:
+        INPUT_TOKEN: ${{ inputs.token }}
+        INPUT_SERVER_URL: ${{ inputs.server-url }}
+        INPUT_REPOSITORY: ${{ inputs.repository }}
+        INPUT_PR_NUMBER: ${{ inputs.pr-number }}
+        INPUT_HEAD_REF: ${{ inputs.head-ref }}
+        INPUT_ISSUES: ${{ inputs.issues }}
+        INPUT_REQUIRE_LINKED_ISSUE: ${{ inputs.require-linked-issue }}
+        INPUT_SKIP_ON_WORKFLOW_DISPATCH: ${{ inputs.skip-on-workflow-dispatch }}
+        EVENT_PR_NUMBER: ${{ github.event.pull_request.number }}
+        EVENT_HEAD_REF: ${{ github.head_ref }}
+      run: |
+        set -euo pipefail
+
+        emit_outputs() {
+          local issues_csv="$1"
+          local unchecked="$2"
+          local skipped="$3"
+          if [ -n "${GITHUB_OUTPUT:-}" ]; then
+            {
+              echo "verified-issues=${issues_csv}"
+              echo "unchecked-count=${unchecked}"
+              echo "skipped=${skipped}"
+            } >> "$GITHUB_OUTPUT"
+          fi
+        }
+
+        EXPLICIT_ISSUES=""
+        if [ -n "${INPUT_ISSUES:-}" ]; then
+          RAW_ISSUE_TOKENS="$(printf '%s\n' "$INPUT_ISSUES" | tr ',;' '\n' | tr -s '[:space:]' '\n')"
+          for raw_tok in $RAW_ISSUE_TOKENS; do
+            clean_tok="${raw_tok#\#}"
+            [ -z "$clean_tok" ] && continue
+            if ! printf '%s\n' "$clean_tok" | grep -qE '^[1-9][0-9]*$'; then
+              echo "::error::[FAIL] Invalid explicit issue number '${raw_tok}' in inputs.issues."
+              exit 1
+            fi
+            EXPLICIT_ISSUES="${EXPLICIT_ISSUES}${clean_tok}"$'\n'
+          done
+        fi
+
+        PR_NUM="${INPUT_PR_NUMBER:-${EVENT_PR_NUMBER:-${PR_NUMBER:-}}}"
+        PR_NUM="$(printf '%s' "$PR_NUM" | tr -d ' \r\n')"
+        if [ -z "$PR_NUM" ] && [ -n "${GITHUB_EVENT_PATH:-}" ] && [ -f "${GITHUB_EVENT_PATH}" ] && command -v jq >/dev/null 2>&1; then
+          PR_NUM="$(jq -r '.pull_request.number // empty' "${GITHUB_EVENT_PATH}" 2>/dev/null || true)"
+        fi
+        if [ -n "$PR_NUM" ] && ! printf '%s\n' "$PR_NUM" | grep -qE '^[1-9][0-9]*$'; then
+          echo "::error::[FAIL] Invalid pull request number '${PR_NUM}'."
+          exit 1
+        fi
+
+        if [ "${GITHUB_EVENT_NAME:-}" = "workflow_dispatch" ] && \
+           [ "${INPUT_SKIP_ON_WORKFLOW_DISPATCH:-true}" = "true" ] && \
+           [ -z "$EXPLICIT_ISSUES" ] && \
+           [ -z "$PR_NUM" ]; then
+          echo "[INFO] workflow_dispatch run without PR or issue context; skipping PR issue checklist gate."
+          emit_outputs "" "0" "true"
+          exit 0
+        fi
+
+        if ! command -v jq >/dev/null 2>&1; then
+          echo "::error::[FAIL] jq is required by verify-issue-checklists."
+          exit 1
+        fi
+
+        SERVER_URL="${INPUT_SERVER_URL:-${GITHUB_SERVER_URL:-}}"
+        SERVER_URL="${SERVER_URL%/}"
+        if [ -z "$SERVER_URL" ]; then
+          echo "::error::[FAIL] Unable to resolve Gitea server URL from inputs.server-url or GITHUB_SERVER_URL."
+          exit 1
+        fi
+
+        REPO_SLUG="${INPUT_REPOSITORY:-${GITHUB_REPOSITORY:-}}"
+        if [ -z "$REPO_SLUG" ] || [[ "$REPO_SLUG" != */* ]] || [ -z "${REPO_SLUG%%/*}" ] || [ -z "${REPO_SLUG##*/}" ]; then
+          echo "::error::[FAIL] Invalid or missing repository slug '${REPO_SLUG}'."
+          exit 1
+        fi
+
+        TMP_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/verify-issue-checklists.XXXXXX")"
+        trap 'rm -rf "$TMP_DIR"' EXIT
+
+        CURL_AUTH_ARGS=()
+        API_TOKEN="${INPUT_TOKEN:-${GITEA_TOKEN:-${GITHUB_TOKEN:-}}}"
+        if [ -n "$API_TOKEN" ]; then
+          CURL_AUTH_CFG="${TMP_DIR}/curl-auth.cfg"
+          umask 077
+          printf 'header = "Authorization: token %s"\n' "$API_TOKEN" > "$CURL_AUTH_CFG"
+          umask 022
+          CURL_AUTH_ARGS=(-K "$CURL_AUTH_CFG")
+        fi
+
+        gitea_get() {
+          local url="$1"
+          local out_file="$2"
+          local http_code
+          http_code="$(curl -sS -L ${CURL_AUTH_ARGS[@]+"${CURL_AUTH_ARGS[@]}"} -H "Accept: application/json" -w "%{http_code}" -o "$out_file" "$url")"
+          case "$http_code" in
+            2??)
+              return 0
+              ;;
+            *)
+              echo "::error::[FAIL] Gitea API request failed (HTTP ${http_code}) for ${url}"
+              exit 1
+              ;;
+          esac
+        }
+
+        ISSUE_IDS=()
+        if [ -n "$EXPLICIT_ISSUES" ]; then
+          while IFS= read -r id; do
+            [ -n "$id" ] && ISSUE_IDS+=("$id")
+          done < <(printf '%s' "$EXPLICIT_ISSUES" | sort -nu)
+        else
+          PR_TITLE=""
+          PR_BODY=""
+          HEAD_REF="${INPUT_HEAD_REF:-${EVENT_HEAD_REF:-${PR_HEAD_REF:-}}}"
+          LINK_TEXT_FILE="${TMP_DIR}/link-text.txt"
+          : > "$LINK_TEXT_FILE"
+
+          if [ -n "${GITHUB_EVENT_PATH:-}" ] && [ -f "${GITHUB_EVENT_PATH}" ]; then
+            PR_TITLE="$(jq -r '.pull_request.title // empty' "${GITHUB_EVENT_PATH}" 2>/dev/null || true)"
+            PR_BODY="$(jq -r '.pull_request.body // empty' "${GITHUB_EVENT_PATH}" 2>/dev/null || true)"
+            if [ -z "$HEAD_REF" ]; then
+              HEAD_REF="$(jq -r '.pull_request.head.ref // empty' "${GITHUB_EVENT_PATH}" 2>/dev/null || true)"
+            fi
+          fi
+
+          if [ -n "$PR_NUM" ]; then
+            PR_JSON="${TMP_DIR}/pr.json"
+            gitea_get "${SERVER_URL}/api/v1/repos/${REPO_SLUG}/pulls/${PR_NUM}" "$PR_JSON"
+            API_PR_TITLE="$(jq -r '.title // empty' "$PR_JSON")"
+            API_PR_BODY="$(jq -r '.body // empty' "$PR_JSON")"
+            API_HEAD_REF="$(jq -r '.head.ref // empty' "$PR_JSON")"
+            [ -n "$API_PR_TITLE" ] && PR_TITLE="$API_PR_TITLE"
+            [ -n "$API_PR_BODY" ] && PR_BODY="$API_PR_BODY"
+            [ -z "$HEAD_REF" ] && [ -n "$API_HEAD_REF" ] && HEAD_REF="$API_HEAD_REF"
+
+            COMMITS_JSON="${TMP_DIR}/commits.json"
+            gitea_get "${SERVER_URL}/api/v1/repos/${REPO_SLUG}/pulls/${PR_NUM}/commits?limit=100" "$COMMITS_JSON"
+            jq -r '.[]? | .commit.message // empty' "$COMMITS_JSON" >> "$LINK_TEXT_FILE"
+            printf '\n' >> "$LINK_TEXT_FILE"
+          elif git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+            if [ -z "$HEAD_REF" ]; then
+              HEAD_REF="$(git branch --show-current 2>/dev/null || true)"
+            fi
+            LOCAL_LOG="$(git log origin/main..HEAD --pretty=format:%B 2>/dev/null || true)"
+            if [ -z "$LOCAL_LOG" ]; then
+              LOCAL_LOG="$(git log -n 1 --pretty=format:%B 2>/dev/null || true)"
+            fi
+            printf '%s\n' "$LOCAL_LOG" >> "$LINK_TEXT_FILE"
+          fi
+
+          printf '%s\n%s\n' "$PR_TITLE" "$PR_BODY" >> "$LINK_TEXT_FILE"
+
+          RAW_EXTRACTED="$(awk '
+            {
+              line = tolower($0)
+              sub(/\r$/, "", line)
+              while (match(line, /(^|[[:space:](,\[{-])(fixes|fixed|closes|closed|resolves|resolved):?[[:space:]]+#[0-9]+/)) {
+                m_start = RSTART
+                m_len = RLENGTH
+                next_ch = substr(line, m_start + m_len, 1)
+                matched = substr(line, m_start, m_len)
+                if (next_ch == "" || next_ch !~ /[a-z0-9_]/) {
+                  sub(/.*#/, "", matched)
+                  if (matched + 0 > 0) {
+                    printf "%d\n", matched + 0
+                  }
+                }
+                line = substr(line, m_start + m_len)
+              }
+            }
+          ' "$LINK_TEXT_FILE")"
+
+          CLEAN_BRANCH="$(printf '%s' "$HEAD_REF" | tr -d ' \r\n')"
+          CLEAN_BRANCH="${CLEAN_BRANCH#refs/heads/}"
+          CLEAN_BRANCH_LOWER="$(printf '%s' "$CLEAN_BRANCH" | tr '[:upper:]' '[:lower:]')"
+          if [[ "$CLEAN_BRANCH_LOWER" =~ ^(feat|fix|chore|refactor|perf|docs|test|ci|build)/([0-9]+)(-|$) ]]; then
+            BRANCH_ID="${BASH_REMATCH[2]}"
+            if [ "$BRANCH_ID" -gt 0 ] 2>/dev/null; then
+              RAW_EXTRACTED="${RAW_EXTRACTED}"$'\n'"${BRANCH_ID}"
+            fi
+          fi
+
+          while IFS= read -r id; do
+            [ -n "$id" ] && ISSUE_IDS+=("$id")
+          done < <(printf '%s\n' "$RAW_EXTRACTED" | grep -E '^[1-9][0-9]*$' | sort -nu || true)
+        fi
+
+        if [ "${#ISSUE_IDS[@]}" -eq 0 ]; then
+          emit_outputs "" "0" "false"
+          if [ "${INPUT_REQUIRE_LINKED_ISSUE:-true}" = "true" ]; then
+            echo "::error::[FAIL] No linked Gitea issue found in PR title, body, commits, or branch name."
+            echo "[FAIL] Link an issue with 'Fixes #<id>' / 'Closes #<id>' / 'Resolves #<id>' or branch '<type>/<id>-<slug>'."
+            exit 1
+          fi
+          echo "[WARN] No linked Gitea issue found; continuing because require-linked-issue=false."
+          exit 0
+        fi
+
+        VERIFIED_CSV="$(IFS=,; echo "${ISSUE_IDS[*]}")"
+        TOTAL_UNCHECKED=0
+        FAILED_COUNT=0
+
+        for issue_id in "${ISSUE_IDS[@]}"; do
+          ISSUE_JSON="${TMP_DIR}/issue-${issue_id}.json"
+          ISSUE_BODY_FILE="${TMP_DIR}/issue-${issue_id}.md"
+          gitea_get "${SERVER_URL}/api/v1/repos/${REPO_SLUG}/issues/${issue_id}" "$ISSUE_JSON"
+          ISSUE_TITLE="$(jq -r '.title // ""' "$ISSUE_JSON")"
+          jq -r '.body // ""' "$ISSUE_JSON" > "$ISSUE_BODY_FILE"
+
+          PARSE_OUT="${TMP_DIR}/parse-${issue_id}.txt"
+          awk '
+            BEGIN { in_fence = 0; f_char = ""; f_len = 0; total = 0; checked = 0; unchecked = 0; headings = 0 }
+            {
+              line = $0
+              sub(/\r$/, "", line)
+              trimmed = line
+              gsub(/^[[:space:]]+|[[:space:]]+$/, "", trimmed)
+
+              if (match(line, /^[[:space:]]*(```+|~~~+)/)) {
+                tok = substr(line, RSTART, RLENGTH)
+                gsub(/^[[:space:]]+/, "", tok)
+                ch = substr(tok, 1, 1)
+                tlen = length(tok)
+                if (tlen >= 3) {
+                  rest_fence = substr(line, RSTART + RLENGTH)
+                  if (in_fence == 0) {
+                    in_fence = 1
+                    f_char = ch
+                    f_len = tlen
+                    next
+                  } else if (ch == f_char && tlen >= f_len && rest_fence ~ /^[[:space:]]*$/) {
+                    in_fence = 0
+                    f_char = ""
+                    f_len = 0
+                    next
+                  }
+                }
+              }
+
+              if (in_fence == 1) {
+                next
+              }
+
+              lower_trim = tolower(trimmed)
+              if (match(lower_trim, /^#+[[:space:]]+acceptance[[:space:]]+criteria([^a-z0-9_]|$)/)) {
+                h_prefix = substr(lower_trim, 1, index(lower_trim, " ") - 1)
+                if (length(h_prefix) >= 1 && length(h_prefix) <= 6) {
+                  headings += 1
+                }
+              }
+
+              if (match(line, /^[[:space:]]*([-*+]|[0-9]+\.)[[:space:]]+\[[ xX]\][[:space:]]+/)) {
+                prefix = substr(line, RSTART, RLENGTH)
+                item_text = substr(line, RSTART + RLENGTH)
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "", item_text)
+                if (item_text != "") {
+                  total += 1
+                  if (prefix ~ /\[[xX]\]/) {
+                    checked += 1
+                  } else {
+                    unchecked += 1
+                    printf "UNCHECKED\t%s\n", item_text
+                  }
+                }
+              }
+            }
+            END {
+              printf "SUMMARY\t%d\t%d\t%d\t%d\n", total, checked, unchecked, headings
+            }
+          ' "$ISSUE_BODY_FILE" > "$PARSE_OUT"
+
+          SUMMARY_LINE="$(grep '^SUMMARY' "$PARSE_OUT" | tail -n1)"
+          IFS=$'\t' read -r _ I_TOTAL I_CHECKED I_UNCHECKED I_HEADINGS <<< "$SUMMARY_LINE"
+
+          if [ "$I_HEADINGS" -gt 1 ]; then
+            DUP_HEADINGS=$((I_HEADINGS - 1))
+            echo "::warning::[WARN] Issue #${issue_id} contains ${DUP_HEADINGS} duplicate Acceptance Criteria heading(s)."
+          fi
+
+          if [ "$I_TOTAL" -eq 0 ]; then
+            echo "::warning::[WARN] Issue #${issue_id} (${ISSUE_TITLE}) contains no Markdown checklist items."
+            echo "[PASS] Issue #${issue_id} (${ISSUE_TITLE}): 0 unchecked items (no checklist present)."
+          elif [ "$I_UNCHECKED" -gt 0 ]; then
+            FAILED_COUNT=$((FAILED_COUNT + 1))
+            TOTAL_UNCHECKED=$((TOTAL_UNCHECKED + I_UNCHECKED))
+            echo "::error::[FAIL] Issue #${issue_id} (${ISSUE_TITLE}) has ${I_UNCHECKED}/${I_TOTAL} unchecked acceptance criteria:"
+            while IFS=$'\t' read -r tag item; do
+              [ "$tag" = "UNCHECKED" ] && echo "  - [ ] ${item}"
+            done < "$PARSE_OUT"
+          else
+            echo "[PASS] Issue #${issue_id} (${ISSUE_TITLE}): ${I_CHECKED}/${I_TOTAL} checklist items checked."
+          fi
+        done
+
+        emit_outputs "$VERIFIED_CSV" "$TOTAL_UNCHECKED" "false"
+
+        if [ "$FAILED_COUNT" -gt 0 ]; then
+          echo "[FAIL] ${TOTAL_UNCHECKED} unchecked acceptance criteria item(s) found across ${FAILED_COUNT} linked issue(s)."
+          echo "[FAIL] Update the issue checklist via vcs_update_issue / forge-client issue update before opening or merging the PR."
+          exit 1
+        fi
+
+        echo "[PASS] Verified ${#ISSUE_IDS[@]} linked issue(s) (${VERIFIED_CSV}) with zero unchecked acceptance criteria."

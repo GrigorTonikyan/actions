@@ -57,6 +57,13 @@ jobs:
       - name: Scan Code Duplication & Policy Compliance
         run: cddm scan . --no-ignore-tests --no-ignore-mocks --detect-type4 true --enforce-policies --fail-threshold 5.0
 
+  issue-checklist-gate:
+    name: Issue Acceptance Criteria Checklist Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify Linked Issue Acceptance Criteria Checklists
+        uses: self:gt-dev/actions/verify-issue-checklists@v1
+
   e2e-tests:
     name: Playwright E2E Tests
     runs-on: ubuntu-latest
@@ -116,7 +123,7 @@ jobs:
   pr-merge-gate:
     name: PR Quality & Merge Gate
     if: always()
-    needs: [security-scan, lint-and-test, e2e-tests, build-validation]
+    needs: [security-scan, lint-and-test, issue-checklist-gate, e2e-tests, build-validation]
     runs-on: ubuntu-latest
     steps:
       - name: Evaluate Upstream Quality Gates
@@ -124,11 +131,13 @@ jobs:
         env:
           SEC_RESULT: ${{ needs.security-scan.result }}
           LINT_RESULT: ${{ needs.lint-and-test.result }}
+          CHECKLIST_RESULT: ${{ needs.issue-checklist-gate.result }}
           E2E_RESULT: ${{ needs.e2e-tests.result }}
           BUILD_RESULT: ${{ needs.build-validation.result }}
         run: |
           if [ "$SEC_RESULT" != "success" ] || \
              [ "$LINT_RESULT" != "success" ] || \
+             [ "$CHECKLIST_RESULT" != "success" ] || \
              [ "$E2E_RESULT" != "success" ] || \
              [ "$BUILD_RESULT" != "success" ]; then
             echo "[FAIL] One or more required quality gates did not pass."

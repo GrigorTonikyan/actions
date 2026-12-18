@@ -93,6 +93,13 @@ validate_composite_manifests() {
           FAILED=1
         fi
       done
+    elif [[ "$action_file" == *"verify-issue-checklists"* ]]; then
+      for req_token in "setup-tls-ca" "Authorization: token" "workflow_dispatch" "pull_request" "require-linked-issue" "[FAIL]" "[PASS]"; do
+        if ! grep -qF "$req_token" "$action_file"; then
+          echo "::error file=$action_file::verify-issue-checklists missing required marker '${req_token}'"
+          FAILED=1
+        fi
+      done
     fi
 
     check_no_template_injection_in_run "$action_file" "error"

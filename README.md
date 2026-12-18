@@ -284,6 +284,19 @@ Reads the workspace SemVer version from `pyproject.toml`, `Cargo.toml`, or `pack
 - `reason`: Outcome (`new_version`, `already_released`, `resume_draft`, `explicit_tag`, `workflow_dispatch`, `allow_existing`).
 - `version-file`: Manifest file path used.
 
+### 13. `verify-issue-checklists`
+Fail-closed PR merge quality gate action that extracts linked Gitea closing issue IDs (`Fixes`/`Closes`/`Resolves #<id>` from PR title, body, and commits, plus `<type>/<id>-<slug>` branch names, ignoring cross-repo `owner/repo#<id>` and non-closing refs), queries Gitea issues with header-based token auth (`curl -K`) and internal TLS CA trust (`setup-tls-ca@v1`), parses Markdown task lists outside fenced code blocks, and fails with actionable diagnostics if any linked issue retains unchecked `- [ ]` acceptance criteria or lacks a linked issue. Skips cleanly on `workflow_dispatch` runs without PR/issue context.
+
+```yaml
+- name: Verify Linked Issue Acceptance Criteria Checklists
+  uses: self:gt-dev/actions/verify-issue-checklists@v1
+```
+
+**Outputs:**
+- `verified-issues`: Comma-separated ascending list of verified issue numbers.
+- `unchecked-count`: Total number of unchecked acceptance criteria items across linked issues.
+- `skipped`: Whether verification was skipped (e.g. `workflow_dispatch` without PR or issue context).
+
 ---
 
 ## Container Images
@@ -363,7 +376,7 @@ The `examples/nextjs/` directory provides copy-ready Next.js + Bun SSoT referenc
 
 Every pull request and manual dispatch undergoes automated validation via `.gitea/workflows/validate.yaml`:
 1. **Gitleaks Secret Scan**: Enforces zero credentials or tokens in repository code.
-2. **Action Manifest, Container & Workflow Validation** (`scripts/validate-actions.sh` + modular `scripts/lib/*.sh`, `scripts/test-setup-cddm.sh`, `scripts/test-setup-toolchains.sh`, `scripts/test-docker-build-push.sh`, `scripts/test-publish-release.sh`, and `scripts/test-publish-release-mirror.sh`): Verifies required keys, 40-character commit-SHA pinned third-party actions, zero hardcoded internal hostnames in composite manifests, `setup-cddm` always-latest default & `SHA256SUMS.txt` verification, `@sha256:` pinned container digests, `.dockerignore` coverage, zero `CWE-78` template injection in `run:` blocks, YAML block scalar & heredoc indentation integrity, zero-warning/pure-ASCII compliance, `<= 500` line modularity ceilings across scripts/workflows, non-redundant workflow triggers, and executes all unit test suites.
+2. **Action Manifest, Container & Workflow Validation** (`scripts/validate-actions.sh` + modular `scripts/lib/*.sh`, `scripts/test-setup-cddm.sh`, `scripts/test-setup-toolchains.sh`, `scripts/test-docker-build-push.sh`, `scripts/test-publish-release.sh`, `scripts/test-publish-release-mirror.sh`, `scripts/test-publish-release-atomic.sh`, `scripts/test-resolve-release-version.sh`, and `scripts/test-verify-issue-checklists.sh`): Verifies required keys, 40-character commit-SHA pinned third-party actions, zero hardcoded internal hostnames in composite manifests, `setup-cddm` always-latest default & `SHA256SUMS.txt` verification, `@sha256:` pinned container digests, `.dockerignore` coverage, zero `CWE-78` template injection in `run:` blocks, YAML block scalar & heredoc indentation integrity, zero-warning/pure-ASCII compliance, `<= 500` line modularity ceilings across scripts/workflows, non-redundant workflow triggers, and executes all unit test suites.
 3. **CDDM Policy & Duplication Gate** (`self:gt-dev/actions/setup-cddm@v1` / `./setup-cddm` + `.cddmrules.toml`): Dynamically installs the latest `gt-dev/cddm` release and runs `cddm rules check --rules .cddmrules.toml --enforce-policies` and `cddm scan --no-ignore-tests --no-ignore-mocks --detect-type4 true --enforce-policies`.
 4. **PR Quality & Merge Gate**: Required status check blocking merges until all checks pass.
 
