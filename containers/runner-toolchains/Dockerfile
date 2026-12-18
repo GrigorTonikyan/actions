@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Enterprise Pre-Cached CI/CD Toolchain Runner Image (runner-toolchains)
 # Provides:
-# - Ubuntu 24.04 LTS (Noble) + Playwright v1.65.1 browsers (/ms-playwright) & OS deps
+# - Ubuntu 24.04 LTS (Noble) + Playwright v1.66.1 browsers (/ms-playwright) & OS deps
 # - Node.js LTS & npm
 # - Pinned Bun runtime (/opt/bun/bin/bun -> /usr/local/bin/bun)
 # - Pinned Astral uv + pre-installed Python 3.13 (/opt/uv & /opt/uv-python)
@@ -9,15 +9,15 @@
 # - Pinned Mozilla sccache static binary (/opt/sccache/sccache -> /usr/local/bin/sccache)
 # - Dpkg force-unsafe-io & internal CA trust pre-configured
 
-ARG PLAYWRIGHT_VERSION=1.65.1
-ARG PLAYWRIGHT_IMAGE_DIGEST=sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
-ARG PLAYWRIGHT_BASE_IMAGE=mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+ARG PLAYWRIGHT_VERSION=1.66.1
+ARG PLAYWRIGHT_IMAGE_DIGEST=sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
+ARG PLAYWRIGHT_BASE_IMAGE=mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
 FROM ${PLAYWRIGHT_BASE_IMAGE}
 
-ARG RUNNER_TOOLCHAINS_VERSION=1.2.0
-ARG PLAYWRIGHT_VERSION=1.65.1
-ARG BUN_VERSION=1.4.4
-ARG UV_VERSION=0.13.8
+ARG RUNNER_TOOLCHAINS_VERSION=1.3.0
+ARG PLAYWRIGHT_VERSION=1.66.1
+ARG BUN_VERSION=1.4.5
+ARG UV_VERSION=0.14.0
 ARG PYTHON_VERSION=3.13
 ARG RUST_DEFAULT_TOOLCHAIN=stable
 ARG RUST_NIGHTLY_TOOLCHAIN=nightly

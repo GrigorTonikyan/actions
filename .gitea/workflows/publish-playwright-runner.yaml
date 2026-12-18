@@ -22,7 +22,7 @@ jobs:
     runs-on: highperf
     steps:
       - name: Checkout Code
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: self:gt-dev/actions/checkout@v1
         with:
           fetch-depth: 1
 
@@ -60,6 +60,7 @@ jobs:
             echo "build-args<<EOF_ARGS"
             echo "PLAYWRIGHT_VERSION=${PW_VER}"
             echo "PLAYWRIGHT_IMAGE_DIGEST=${PW_DIGEST}"
+            echo "PLAYWRIGHT_BASE_IMAGE=mcr.microsoft.com/playwright:v${PW_VER}-noble@${PW_DIGEST}"
             echo "EOF_ARGS"
           } >> "$GITHUB_OUTPUT"
           echo "[INFO] Resolved Playwright Container SSoT: ${PW_VER} (${PW_DIGEST})"
