@@ -22,7 +22,7 @@ validate_containers_and_ignores
 validate_workflows_and_examples
 validate_ascii_and_modularity
 
-echo "--> [7/7] Running setup-cddm, docker-build-push, and publish-release unit test suites..."
+echo "--> [7/7] Running setup-cddm, setup-toolchains, docker-build-push, publish-release, resolve-release-version, and verify-issue-checklists unit test suites..."
 for suite in \
   "./scripts/test-setup-cddm.sh" \
   "./scripts/test-setup-toolchains.sh" \
@@ -30,7 +30,8 @@ for suite in \
   "./scripts/test-publish-release.sh" \
   "./scripts/test-publish-release-mirror.sh" \
   "./scripts/test-publish-release-atomic.sh" \
-  "./scripts/test-resolve-release-version.sh"; do
+  "./scripts/test-resolve-release-version.sh" \
+  "./scripts/test-verify-issue-checklists.sh"; do
   if ! bash "$suite"; then
     echo "::error::Unit test suite failed: ${suite}"
     FAILED=1

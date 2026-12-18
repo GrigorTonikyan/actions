@@ -212,6 +212,10 @@ validate_workflows_and_examples() {
       echo "::error file=$example_ci::Example CI must use self:gt-dev/actions/setup-cddm@v1"
       FAILED=1
     fi
+    if ! grep -q "verify-issue-checklists@v1" "$example_ci"; then
+      echo "::error file=$example_ci::Example CI must use self:gt-dev/actions/verify-issue-checklists@v1"
+      FAILED=1
+    fi
     if ! grep -qE "cddm rules check.*--enforce-policies" "$example_ci"; then
       echo "::error file=$example_ci::Example CI cddm rules check must pass --enforce-policies"
       FAILED=1
@@ -267,7 +271,7 @@ validate_ascii_and_modularity() {
   fi
 
   local mod_targets
-  mod_targets="$(find scripts .gitea/workflows examples containers -type f 2>/dev/null | sort ; printf '%s\n' "setup-cddm/action.yaml" ".cddmrules.toml" "README.md")"
+  mod_targets="$(find scripts .gitea/workflows examples containers -type f 2>/dev/null | sort ; printf '%s\n' "setup-cddm/action.yaml" "verify-issue-checklists/action.yaml" ".cddmrules.toml" "README.md")"
   for mf in $mod_targets; do
     if [ -f "$mf" ]; then
       local line_count
