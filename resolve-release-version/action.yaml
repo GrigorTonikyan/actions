@@ -1,0 +1,247 @@
+name: "Resolve Release Version & Idempotency Gate (SSoT)"
+description: "Reads workspace version from pyproject.toml, Cargo.toml, or package.json and determines whether a release should run on push, tag, or dispatch"
+inputs:
+  tag:
+    description: "Optional explicit release tag override (e.g. from workflow_dispatch inputs.tag)"
+    required: false
+    default: ""
+  version-file:
+    description: "Optional manifest path (auto-detects pyproject.toml, Cargo.toml, package.json)"
+    required: false
+    default: ""
+  tag-prefix:
+    description: "Git tag prefix prepended to manifest version"
+    required: false
+    default: "v"
+  allow-existing:
+    description: "Allow releasing on branch push even if a non-draft release already exists"
+    required: false
+    default: "false"
+  verify-tag-match:
+    description: "Fail when an explicit or pushed tag version does not match the manifest version"
+    required: false
+    default: "true"
+  token:
+    description: "Gitea API token passed strictly via curl config header (defaults to github.token)"
+    required: false
+    default: "${{ github.token }}"
+  server-url:
+    description: "Gitea server base URL (defaults to github.server_url)"
+    required: false
+    default: "${{ github.server_url }}"
+  repository:
+    description: "Target owner/repository slug (defaults to github.repository)"
+    required: false
+    default: "${{ github.repository }}"
+
+outputs:
+  should-release:
+    description: "Whether downstream build and publish jobs should run ('true' or 'false')"
+    value: ${{ steps.resolve.outputs.should-release }}
+  version:
+    description: "Resolved SemVer version string without tag prefix"
+    value: ${{ steps.resolve.outputs.version }}
+  tag:
+    description: "Resolved release Git tag (e.g. v1.2.0)"
+    value: ${{ steps.resolve.outputs.tag }}
+  reason:
+    description: "Resolution outcome reason (new_version, already_released, resume_draft, explicit_tag, workflow_dispatch, allow_existing)"
+    value: ${{ steps.resolve.outputs.reason }}
+  version-file:
+    description: "Manifest file path from which the version was resolved"
+    value: ${{ steps.resolve.outputs.version-file }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Configure Internal Loopback TLS CA Trust
+      uses: self:gt-dev/actions/setup-tls-ca@v1
+      with:
+        server-url: ${{ inputs.server-url }}
+
+    - name: Resolve Version & Check Release Idempotency
+      id: resolve
+      shell: bash
+      env:
+        INPUT_TAG: ${{ inputs.tag }}
+        INPUT_VERSION_FILE: ${{ inputs.version-file }}
+        INPUT_TAG_PREFIX: ${{ inputs.tag-prefix }}
+        INPUT_ALLOW_EXISTING: ${{ inputs.allow-existing }}
+        INPUT_VERIFY_TAG_MATCH: ${{ inputs.verify-tag-match }}
+        INPUT_TOKEN: ${{ inputs.token }}
+        INPUT_SERVER_URL: ${{ inputs.server-url }}
+        INPUT_REPOSITORY: ${{ inputs.repository }}
+        EVENT_NAME: ${{ github.event_name }}
+        EVENT_REF_TYPE: ${{ github.ref_type }}
+        EVENT_REF_NAME: ${{ github.ref_name }}
+        EVENT_REF: ${{ github.ref }}
+      run: |
+        set -euo pipefail
+
+        MANIFEST="${INPUT_VERSION_FILE:-}"
+        if [ -n "$MANIFEST" ]; then
+          if [ ! -f "$MANIFEST" ]; then
+            echo "::error::Specified version-file '${MANIFEST}' does not exist."
+            exit 1
+          fi
+        else
+          for candidate in "pyproject.toml" "Cargo.toml" "package.json"; do
+            if [ -f "$candidate" ]; then
+              MANIFEST="$candidate"
+              break
+            fi
+          done
+        fi
+
+        if [ -z "$MANIFEST" ]; then
+          echo "::error::Unable to locate pyproject.toml, Cargo.toml, or package.json."
+          exit 1
+        fi
+
+        parse_toml_section_version() {
+          local file="$1"
+          local section="$2"
+          awk -v target="$section" '
+            BEGIN { in_sec = 0 }
+            {
+              line = $0
+              sub(/\r$/, "", line)
+              if (line ~ /^[[:space:]]*\[/) {
+                sec = line
+                sub(/^[[:space:]]*\[+/, "", sec)
+                sub(/\].*$/, "", sec)
+                gsub(/[[:space:]]+/, "", sec)
+                in_sec = (sec == target)
+                next
+              }
+              if (in_sec && line ~ /^[[:space:]]*version[[:space:]]*=/) {
+                val = line
+                sub(/^[[:space:]]*version[[:space:]]*=[[:space:]]*/, "", val)
+                sub(/[[:space:]]*(#.*)?$/, "", val)
+                if (val ~ /^".*"$/ || val ~ /^\x27.*\x27$/) {
+                  gsub(/^["\x27]|["\x27]$/, "", val)
+                  print val
+                  exit
+                }
+              }
+            }
+          ' "$file"
+        }
+
+        PKG_VERSION=""
+        case "$(basename "$MANIFEST")" in
+          *.json)
+            PKG_VERSION="$(jq -r '.version // empty' < "$MANIFEST")"
+            ;;
+          pyproject.toml)
+            PKG_VERSION="$(parse_toml_section_version "$MANIFEST" "project")"
+            ;;
+          Cargo.toml)
+            PKG_VERSION="$(parse_toml_section_version "$MANIFEST" "workspace.package")"
+            if [ -z "$PKG_VERSION" ]; then
+              PKG_VERSION="$(parse_toml_section_version "$MANIFEST" "package")"
+            fi
+            ;;
+          *)
+            PKG_VERSION="$(parse_toml_section_version "$MANIFEST" "project")"
+            ;;
+        esac
+
+        if [ -z "$PKG_VERSION" ] || ! printf '%s\n' "$PKG_VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'; then
+          echo "::error::Invalid or missing SemVer version in '${MANIFEST}': '${PKG_VERSION:-empty}'."
+          exit 1
+        fi
+
+        TAG_PREFIX="${INPUT_TAG_PREFIX}"
+        SHOULD_RELEASE="false"
+        REASON=""
+        TAG_NAME=""
+
+        IS_TAG_REF="false"
+        if [ "${EVENT_REF_TYPE:-}" = "tag" ] || [[ "${EVENT_REF:-}" == refs/tags/* ]]; then
+          IS_TAG_REF="true"
+        fi
+
+        if [ -n "${INPUT_TAG:-}" ] || [ "$IS_TAG_REF" = "true" ]; then
+          TAG_NAME="${INPUT_TAG:-${EVENT_REF_NAME:-}}"
+          if [ -z "$TAG_NAME" ]; then
+            echo "::error::Unable to determine release tag name."
+            exit 1
+          fi
+          TAG_VER="${TAG_NAME#"$TAG_PREFIX"}"
+          if [ "${INPUT_VERIFY_TAG_MATCH:-true}" = "true" ] && [ "$TAG_VER" != "$PKG_VERSION" ]; then
+            echo "::error::Version mismatch: tag '${TAG_NAME}' (${TAG_VER}) != ${MANIFEST} (${PKG_VERSION})."
+            exit 1
+          fi
+          SHOULD_RELEASE="true"
+          REASON="explicit_tag"
+        elif [ "${EVENT_NAME:-}" = "workflow_dispatch" ]; then
+          TAG_NAME="${TAG_PREFIX}${PKG_VERSION}"
+          SHOULD_RELEASE="true"
+          REASON="workflow_dispatch"
+        else
+          TAG_NAME="${TAG_PREFIX}${PKG_VERSION}"
+          if [ "${INPUT_ALLOW_EXISTING:-false}" = "true" ]; then
+            SHOULD_RELEASE="true"
+            REASON="allow_existing"
+          else
+            HTTP_CODE="${MOCK_RELEASE_HTTP_CODE:-}"
+            RESP_BODY="${MOCK_RELEASE_RESPONSE_JSON:-}"
+            if [ -z "$HTTP_CODE" ]; then
+              SERVER_URL="${INPUT_SERVER_URL:-${GITHUB_SERVER_URL:-}}"
+              SERVER_URL="${SERVER_URL%/}"
+              REPO_SLUG="${INPUT_REPOSITORY:-${GITHUB_REPOSITORY:-}}"
+              if [ -z "$SERVER_URL" ] || [ -z "$REPO_SLUG" ]; then
+                echo "::error::Missing server-url or repository slug for release idempotency check."
+                exit 1
+              fi
+              TAG_ENC="$(jq -rn --arg v "$TAG_NAME" '$v | @uri')"
+              API_URL="${SERVER_URL}/api/v1/repos/${REPO_SLUG}/releases/tags/${TAG_ENC}"
+              AUTH_TOKEN="${INPUT_TOKEN:-${GITEA_TOKEN:-${RELEASE_BOT_TOKEN:-${REGISTRY_TOKEN:-${GITHUB_TOKEN:-}}}}}"
+              AUTH_CFG=""
+              if [ -n "$AUTH_TOKEN" ]; then
+                AUTH_CFG="$(mktemp "${RUNNER_TEMP:-/tmp}/resolve-rel-auth.XXXXXX")"
+                trap 'rm -f "$AUTH_CFG"' EXIT
+                chmod 0600 "$AUTH_CFG"
+                printf 'header = "Authorization: token %s"\n' "$AUTH_TOKEN" > "$AUTH_CFG"
+                RAW_RESP="$(curl -sS -w '\n%{http_code}' -K "$AUTH_CFG" "$API_URL")"
+              else
+                RAW_RESP="$(curl -sS -w '\n%{http_code}' "$API_URL")"
+              fi
+              HTTP_CODE="${RAW_RESP##*$'\n'}"
+              RESP_BODY="${RAW_RESP%$'\n'*}"
+            fi
+
+            case "$HTTP_CODE" in
+              404)
+                SHOULD_RELEASE="true"
+                REASON="new_version"
+                ;;
+              200)
+                IS_DRAFT="$(printf '%s' "$RESP_BODY" | jq -r '.draft // false')"
+                if [ "$IS_DRAFT" = "true" ]; then
+                  SHOULD_RELEASE="true"
+                  REASON="resume_draft"
+                else
+                  SHOULD_RELEASE="false"
+                  REASON="already_released"
+                fi
+                ;;
+              *)
+                echo "::error::Failed to query release '${TAG_NAME}' (HTTP ${HTTP_CODE})."
+                exit 1
+                ;;
+            esac
+          fi
+        fi
+
+        echo "--> [RELEASE-GATE] manifest=${MANIFEST} version=${PKG_VERSION} tag=${TAG_NAME} should-release=${SHOULD_RELEASE} reason=${REASON}"
+        if [ -n "${GITHUB_OUTPUT:-}" ]; then
+          {
+            echo "should-release=${SHOULD_RELEASE}"
+            echo "version=${PKG_VERSION}"
+            echo "tag=${TAG_NAME}"
+            echo "reason=${REASON}"
+            echo "version-file=${MANIFEST}"
+          } >> "$GITHUB_OUTPUT"
+        fi

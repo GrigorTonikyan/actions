@@ -28,7 +28,9 @@ for suite in \
   "./scripts/test-setup-toolchains.sh" \
   "./scripts/test-docker-build-push.sh" \
   "./scripts/test-publish-release.sh" \
-  "./scripts/test-publish-release-mirror.sh"; do
+  "./scripts/test-publish-release-mirror.sh" \
+  "./scripts/test-publish-release-atomic.sh" \
+  "./scripts/test-resolve-release-version.sh"; do
   if ! bash "$suite"; then
     echo "::error::Unit test suite failed: ${suite}"
     FAILED=1

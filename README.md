@@ -205,7 +205,7 @@ Reusable internal loopback TLS trust action that inspects `${GITHUB_SERVER_URL}`
 ---
 
 ### 10. `publish-release`
-Security-hardened composite action for whitelisted Gitea release publishing (`.tar.gz`, `.zip`, `.deb`, `.rpm`, `.AppImage`, `.exe`, `.msi`, `.dmg`, `.pkg`, `.whl`, `.cdx.json`, `SHA256SUMS.txt`, and checksum attestation files), `SHA256SUMS.txt` verification (blocking `0{64}` placeholder hashes), HTTP reachability checks, fail-closed private-repository isolation (`source-private` auto-detected via Gitea API so `private=true` repos cannot dispatch manifests or binary URLs into non-private `homebrew-tap`, `scoop-bucket`, `winget-pkgs`, or public GitHub mirror targets), automated multi-app/multi-binary package manager dispatch using per-repo SSH deploy keys or in-memory HTTP header authentication, and opt-in GitHub Release & verified asset mirroring (`mirror-github: "true"`) using `GH_MIRROR_TOKEN` (with `GITHUB_MIRROR_TOKEN` fallback).
+Security-hardened composite action for whitelisted Gitea release publishing (`.tar.gz`, `.zip`, `.deb`, `.rpm`, `.AppImage`, `.exe`, `.msi`, `.dmg`, `.pkg`, `.whl`, `.cdx.json`, `SHA256SUMS.txt`, and checksum attestation files) with atomic draft staging (`draft: true` -> asset uploads -> `PATCH draft: false` once complete), `SHA256SUMS.txt` verification (blocking `0{64}` placeholder hashes), HTTP reachability checks, fail-closed private-repository isolation (`source-private` auto-detected via Gitea API so `private=true` repos cannot dispatch manifests or binary URLs into non-private `homebrew-tap`, `scoop-bucket`, `winget-pkgs`, or public GitHub mirror targets), automated multi-app/multi-binary package manager dispatch using per-repo SSH deploy keys or in-memory HTTP header authentication, and opt-in GitHub Release & verified asset mirroring (`mirror-github: "true"`) using `GH_MIRROR_TOKEN` (with `GITHUB_MIRROR_TOKEN` fallback).
 
 ```yaml
 - name: Publish Release & Dispatch Package Manifests
@@ -264,6 +264,25 @@ Configures private Gitea package registries cleanly across `uv` (`UV_INDEX_URL`,
 - `pypi-publish-url`: Resolved Gitea PyPI upload/publish endpoint URL.
 - `npm-registry-url`: Resolved Gitea NPM registry URL.
 - `cargo-registry-url`: Resolved Gitea Cargo sparse index URL.
+
+### 12. `resolve-release-version`
+Reads the workspace SemVer version from `pyproject.toml`, `Cargo.toml`, or `package.json`, validates tag consistency, and checks Gitea release state for idempotent atomic releases on `push: branches: [main]`, `push: tags: ["v*"]`, and `workflow_dispatch`.
+
+```yaml
+- name: Resolve Release Version Gate
+  id: gate
+  uses: self:gt-dev/actions/resolve-release-version@v1
+  with:
+    tag: ${{ inputs.tag }}
+    token: ${{ secrets.RELEASE_BOT_TOKEN || secrets.GITHUB_TOKEN }}
+```
+
+**Outputs:**
+- `should-release`: `'true'` when a new version or draft needs publishing, `'false'` when already published.
+- `version`: Resolved SemVer string (without prefix).
+- `tag`: Resolved release tag (e.g. `v1.2.0`).
+- `reason`: Outcome (`new_version`, `already_released`, `resume_draft`, `explicit_tag`, `workflow_dispatch`, `allow_existing`).
+- `version-file`: Manifest file path used.
 
 ---
 
