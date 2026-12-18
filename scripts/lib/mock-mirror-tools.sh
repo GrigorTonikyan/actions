@@ -56,10 +56,12 @@ elif "select(.tag_name == $tag)" in expr:
     sys.stdout.write(next((str(x.get("id", "")) for x in (data or []) if x.get("tag_name") == vs["tag"]), ""))
 elif "select(.name == $name)" in expr:
     sys.stdout.write(next((str(x.get("id", "")) for x in (data or []) if x.get("name") == vs["name"]), ""))
-elif expr in (".id // empty", ".html_url // empty", ".upload_url // empty"):
+elif expr in (".id // empty", ".html_url // empty", ".upload_url // empty", ".version // empty"):
     val = (data or {}).get(expr.split(".")[1].split()[0])
     if val is not None:
         sys.stdout.write(str(val))
+elif expr == ".draft // false":
+    sys.stdout.write("true" if isinstance(data, dict) and data.get("draft") is True else "false")
 EOF
     chmod +x "${mock_bin}/jq"
   fi

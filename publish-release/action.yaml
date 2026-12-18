@@ -400,7 +400,10 @@ runs:
           REL_BODY="$(cat "${INPUT_BODY_FILE}")"
         fi
         if [ -z "$REL_BODY" ] && [ "${INPUT_GENERATE_NOTES}" = "true" ]; then
-          PREV_TAG="$(git describe --tags --abbrev=0 "${TAG_NAME}^" 2>/dev/null || true)"
+          PREV_TAG="$(git describe --tags --abbrev=0 "${TAG_NAME}^" 2>/dev/null || git describe --tags --abbrev=0 HEAD 2>/dev/null || true)"
+          if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" = "$TAG_NAME" ]; then
+            PREV_TAG="$(git describe --tags --abbrev=0 "${PREV_TAG}^" 2>/dev/null || true)"
+          fi
           if [ -n "$PREV_TAG" ]; then
             COMMIT_LOG="$(git log --pretty=format:'- %s (%h)' "${PREV_TAG}..HEAD" 2>/dev/null || true)"
           else
@@ -451,34 +454,33 @@ runs:
           REL_ID="$(printf '%s' "$EXISTING_JSON" | jq -r '.id // empty' 2>/dev/null || true)"
         fi
 
+        ATOMIC_STAGE="false"
+        INITIAL_DRAFT="$IS_DRAFT"
+        if [ -z "$REL_ID" ] && [ "$IS_DRAFT" = "false" ] && [ "${#UNIQUE_ASSETS[@]}" -gt 0 ]; then
+          ATOMIC_STAGE="true"
+          INITIAL_DRAFT="true"
+        fi
+
         PAYLOAD_FILE="$(mktemp "${RUNNER_TEMP:-/tmp}/release-payload.XXXXXX.json")"
         jq -n \
           --arg tag "$TAG_NAME" \
           --arg target "${INPUT_TARGET_COMMITISH:-main}" \
           --arg name "$REL_TITLE" \
           --arg body "$REL_BODY" \
-          --argjson draft "$IS_DRAFT" \
+          --argjson draft "$INITIAL_DRAFT" \
           --argjson prerelease "$IS_PRERELEASE" \
           '{tag_name: $tag, target_commitish: $target, name: $name, body: $body, draft: $draft, prerelease: $prerelease}' > "$PAYLOAD_FILE"
 
-        if [ -n "$REL_ID" ]; then
-          echo "--> [RELEASE] Updating existing Gitea release ID ${REL_ID} for tag ${TAG_NAME}..."
-          REL_RESP="$(curl -fsSL -X PATCH -K "$AUTH_CFG" -H "Content-Type: application/json" --data-binary @"$PAYLOAD_FILE" "${API_BASE}/releases/${REL_ID}")"
-        else
-          echo "--> [RELEASE] Creating Gitea release for tag ${TAG_NAME}..."
+        if [ -z "$REL_ID" ]; then
+          echo "--> [RELEASE] Creating Gitea release for tag ${TAG_NAME} (draft=${INITIAL_DRAFT})..."
           REL_RESP="$(curl -fsSL -X POST -K "$AUTH_CFG" -H "Content-Type: application/json" --data-binary @"$PAYLOAD_FILE" "${API_BASE}/releases")"
           REL_ID="$(printf '%s' "$REL_RESP" | jq -r '.id // empty')"
         fi
-        rm -f "$PAYLOAD_FILE"
 
         if [ -z "$REL_ID" ]; then
+          rm -f "$PAYLOAD_FILE"
           echo "::error::Failed to resolve release ID from Gitea API response."
           exit 1
-        fi
-
-        REL_HTML_URL="$(printf '%s' "$REL_RESP" | jq -r '.html_url // empty')"
-        if [ -z "$REL_HTML_URL" ]; then
-          REL_HTML_URL="${SERVER_URL}/${REPO_SLUG}/releases/tag/${TAG_NAME}"
         fi
 
         # Delete any existing conflicting asset with the same filename before uploading fresh binary
@@ -494,6 +496,20 @@ runs:
             -F "attachment=@${fpath}" \
             "${API_BASE}/releases/${REL_ID}/assets?name=${bname}" >/dev/null
         done
+
+        if [ "$ATOMIC_STAGE" = "true" ]; then
+          echo "--> [RELEASE] Atomically publishing staged release ID ${REL_ID} for tag ${TAG_NAME}..."
+          REL_RESP="$(curl -fsSL -X PATCH -K "$AUTH_CFG" -H "Content-Type: application/json" -d '{"draft":false}' "${API_BASE}/releases/${REL_ID}")"
+        elif [ -n "${EXISTING_JSON}" ]; then
+          echo "--> [RELEASE] Updating existing Gitea release ID ${REL_ID} for tag ${TAG_NAME}..."
+          REL_RESP="$(curl -fsSL -X PATCH -K "$AUTH_CFG" -H "Content-Type: application/json" --data-binary @"$PAYLOAD_FILE" "${API_BASE}/releases/${REL_ID}")"
+        fi
+        rm -f "$PAYLOAD_FILE"
+
+        REL_HTML_URL="$(printf '%s' "$REL_RESP" | jq -r '.html_url // empty')"
+        if [ -z "$REL_HTML_URL" ]; then
+          REL_HTML_URL="${SERVER_URL}/${REPO_SLUG}/releases/tag/${TAG_NAME}"
+        fi
 
         echo "release-id=${REL_ID}" >> "$GITHUB_OUTPUT"
         echo "release-url=${REL_HTML_URL}" >> "$GITHUB_OUTPUT"
