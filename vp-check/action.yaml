@@ -1,0 +1,346 @@
+name: "Vite+ Check (musl-aware)"
+description: "Runs Vite+ (vp) checks natively or inside an Alpine/musl container on x86-64-v2 hosts lacking BMI2 (oxc-project/oxc#30164)"
+inputs:
+  command:
+    description: "Vite+ subcommand and arguments passed to 'bunx vp'"
+    required: false
+    default: "check"
+  working-directory:
+    description: "Working directory relative to the workspace root"
+    required: false
+    default: "."
+  mode:
+    description: "Execution mode: auto (Docker musl on x86-64-v2 without BMI2), musl, or native"
+    required: false
+    default: "auto"
+  install:
+    description: "Run 'bun install' before 'bunx vp': auto, true, or false"
+    required: false
+    default: "auto"
+  frozen-lockfile:
+    description: "Pass --frozen-lockfile to 'bun install' when bun.lock/bun.lockb exists"
+    required: false
+    default: "true"
+  image:
+    description: "Explicit Alpine/musl container image override (defaults to <server>/<owner>/bun-node-alpine-ci:<tag>)"
+    required: false
+    default: ""
+  image-name:
+    description: "Default Alpine CI image repository name under owner"
+    required: false
+    default: "bun-node-alpine-ci"
+  image-tag:
+    description: "Default Alpine CI image tag"
+    required: false
+    default: "latest"
+  image-owner:
+    description: "Registry owner for default Alpine CI image (defaults to action owner, then repository owner)"
+    required: false
+    default: ""
+  server-url:
+    description: "Forge server URL used to derive registry host and TLS CA trust"
+    required: false
+    default: "${{ github.server_url }}"
+  pull:
+    description: "Docker pull policy when running musl container: auto, always, or never"
+    required: false
+    default: "auto"
+  configure-tls-ca:
+    description: "Configure internal loopback TLS CA trust via setup-tls-ca@v1"
+    required: false
+    default: "true"
+
+outputs:
+  execution-mode:
+    description: "Resolved execution mode: native-musl, native-glibc, or docker-musl"
+    value: ${{ steps.vp-check.outputs.execution-mode }}
+  libc:
+    description: "Detected host libc: musl or glibc"
+    value: ${{ steps.vp-check.outputs.libc }}
+  cpu-has-bmi2:
+    description: "Whether host CPU advertises BMI2 on x86_64: true, false, or n/a"
+    value: ${{ steps.vp-check.outputs.cpu-has-bmi2 }}
+  image-used:
+    description: "Container image used when execution-mode is docker-musl"
+    value: ${{ steps.vp-check.outputs.image-used }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Configure Internal Loopback TLS CA Trust
+      if: ${{ inputs.configure-tls-ca == 'true' }}
+      uses: self:gt-dev/actions/setup-tls-ca@v1
+      with:
+        server-url: ${{ inputs.server-url }}
+
+    - name: Run Vite+ Check (musl-aware)
+      id: vp-check
+      shell: bash
+      env:
+        INPUT_COMMAND: ${{ inputs.command }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_INSTALL: ${{ inputs.install }}
+        INPUT_FROZEN_LOCKFILE: ${{ inputs.frozen-lockfile }}
+        INPUT_IMAGE: ${{ inputs.image }}
+        INPUT_IMAGE_NAME: ${{ inputs.image-name }}
+        INPUT_IMAGE_TAG: ${{ inputs.image-tag }}
+        INPUT_IMAGE_OWNER: ${{ inputs.image-owner }}
+        INPUT_SERVER_URL: ${{ inputs.server-url }}
+        INPUT_PULL: ${{ inputs.pull }}
+      run: |
+        set -euo pipefail
+
+        emit_outputs() {
+          local exec_mode="$1"
+          local libc_val="$2"
+          local bmi2_val="$3"
+          local img_val="$4"
+          if [ -n "${GITHUB_OUTPUT:-}" ]; then
+            {
+              echo "execution-mode=${exec_mode}"
+              echo "libc=${libc_val}"
+              echo "cpu-has-bmi2=${bmi2_val}"
+              echo "image-used=${img_val}"
+            } >> "$GITHUB_OUTPUT"
+          fi
+        }
+
+        run_bun_install() {
+          if [ "${INPUT_FROZEN_LOCKFILE:-true}" = "true" ] && { [ -f "bun.lock" ] || [ -f "bun.lockb" ]; }; then
+            bun install --frozen-lockfile
+          else
+            bun install
+          fi
+        }
+
+        case "${INPUT_MODE:-auto}" in
+          auto|musl|native) ;;
+          *)
+            echo "::error::[FAIL] Invalid mode '${INPUT_MODE}'. Expected auto, musl, or native."
+            exit 1
+            ;;
+        esac
+
+        case "${INPUT_INSTALL:-auto}" in
+          auto|true|false) ;;
+          *)
+            echo "::error::[FAIL] Invalid install '${INPUT_INSTALL}'. Expected auto, true, or false."
+            exit 1
+            ;;
+        esac
+
+        case "${INPUT_PULL:-auto}" in
+          auto|always|never) ;;
+          *)
+            echo "::error::[FAIL] Invalid pull '${INPUT_PULL}'. Expected auto, always, or never."
+            exit 1
+            ;;
+        esac
+
+        WORK_DIR="${INPUT_WORKING_DIRECTORY:-.}"
+        if [ ! -d "$WORK_DIR" ]; then
+          echo "::error::[FAIL] Working directory '${WORK_DIR}' does not exist."
+          exit 1
+        fi
+        ABS_WORK_DIR="$(cd "$WORK_DIR" && pwd)"
+
+        CMD_RAW="${INPUT_COMMAND:-check}"
+        if [ -z "${CMD_RAW//[[:space:]]/}" ]; then
+          echo "::error::[FAIL] inputs.command must not be empty."
+          exit 1
+        fi
+        if [[ "$CMD_RAW" =~ [\;\&\|\`\$\<\>\(\)] ]] || [[ "$CMD_RAW" == *$'\n'* ]] || [[ "$CMD_RAW" == *$'\r'* ]]; then
+          echo "::error::[FAIL] Unsafe shell metacharacter rejected in inputs.command."
+          exit 1
+        fi
+        read -r -a VP_ARGS <<< "$CMD_RAW"
+        if [ "${#VP_ARGS[@]}" -eq 0 ]; then
+          echo "::error::[FAIL] Failed to parse arguments from inputs.command."
+          exit 1
+        fi
+
+        LIBC="${GT_VP_CHECK_LIBC:-}"
+        if [ -z "$LIBC" ]; then
+          if ls /lib/ld-musl-*.so* >/dev/null 2>&1 || ldd --version 2>&1 | grep -qi 'musl'; then
+            LIBC="musl"
+          else
+            LIBC="glibc"
+          fi
+        fi
+
+        ARCH="${GT_VP_CHECK_ARCH:-$(uname -m)}"
+        HAS_BMI2="n/a"
+        CPUINFO_FILE="${GT_VP_CHECK_CPUINFO_FILE:-/proc/cpuinfo}"
+        case "$ARCH" in
+          x86_64|amd64)
+            if [ -r "$CPUINFO_FILE" ] && grep -qE '(^|[[:space:]])bmi2([[:space:]]|$)' "$CPUINFO_FILE"; then
+              HAS_BMI2="true"
+            else
+              HAS_BMI2="false"
+            fi
+            ;;
+        esac
+
+        IMG_OWNER="${INPUT_IMAGE_OWNER:-}"
+        if [ -z "$IMG_OWNER" ]; then
+          if [ -n "${GITHUB_ACTION_REPOSITORY:-}" ] && [[ "${GITHUB_ACTION_REPOSITORY}" == */* ]]; then
+            IMG_OWNER="${GITHUB_ACTION_REPOSITORY%%/*}"
+          else
+            IMG_OWNER="${GITHUB_REPOSITORY_OWNER:-gt-dev}"
+          fi
+        fi
+        IMG_NAME="${INPUT_IMAGE_NAME:-bun-node-alpine-ci}"
+        IMG_TAG="${INPUT_IMAGE_TAG:-latest}"
+        SERVER_URL="${INPUT_SERVER_URL:-${GITHUB_SERVER_URL:-}}"
+        SERVER_HOST="${SERVER_URL#https://}"
+        SERVER_HOST="${SERVER_HOST#http://}"
+        SERVER_HOST="${SERVER_HOST%%/*}"
+        IMG_PREFIX="${IMG_OWNER}"
+        if [ -n "$SERVER_HOST" ]; then
+          IMG_PREFIX="${SERVER_HOST}/${IMG_OWNER}"
+        fi
+
+        TARGET_IMAGE="${INPUT_IMAGE:-}"
+        FALLBACK_IMAGE=""
+        if [ -z "$TARGET_IMAGE" ]; then
+          TARGET_IMAGE="${IMG_PREFIX}/${IMG_NAME}:${IMG_TAG}"
+          if [ "$IMG_NAME" = "bun-node-alpine-ci" ]; then
+            FALLBACK_IMAGE="${IMG_PREFIX}/bun-node-alpine:${IMG_TAG}"
+          fi
+        fi
+
+        NEEDS_MUSL="false"
+        if [ "${INPUT_MODE:-auto}" = "musl" ]; then
+          NEEDS_MUSL="true"
+        elif [ "${INPUT_MODE:-auto}" = "auto" ] && [ "$LIBC" = "glibc" ] && [ "$HAS_BMI2" = "false" ]; then
+          NEEDS_MUSL="true"
+        fi
+
+        if [ "$LIBC" = "musl" ] || [ "$NEEDS_MUSL" = "false" ]; then
+          EXEC_MODE="native-${LIBC}"
+          cd "$ABS_WORK_DIR"
+          if [ "${INPUT_INSTALL:-auto}" = "true" ] || { [ "${INPUT_INSTALL:-auto}" = "auto" ] && [ ! -d "node_modules" ]; }; then
+            run_bun_install
+          fi
+          emit_outputs "$EXEC_MODE" "$LIBC" "$HAS_BMI2" ""
+          echo "--> [VP-CHECK] Executing 'bunx vp ${VP_ARGS[*]}' (${EXEC_MODE}, cpu-has-bmi2=${HAS_BMI2})."
+          bunx vp "${VP_ARGS[@]}"
+          exit 0
+        fi
+
+        DOCKER_OK="false"
+        if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+          DOCKER_OK="true"
+        fi
+
+        if [ "$DOCKER_OK" != "true" ]; then
+          if [ "${INPUT_MODE:-auto}" = "musl" ]; then
+            emit_outputs "" "$LIBC" "$HAS_BMI2" ""
+            echo "::error::[FAIL] mode=musl requested on glibc host without Docker access. Run job with 'container: image: ${TARGET_IMAGE}' or on 'runs-on: highperf'."
+            exit 1
+          fi
+
+          echo "::warning::[WARN] x86-64-v2 glibc host lacks BMI2 (oxc-project/oxc#30164) and Docker is unavailable; trying native bunx vp. Prefer 'container: image: ${TARGET_IMAGE}'."
+          cd "$ABS_WORK_DIR"
+          if [ "${INPUT_INSTALL:-auto}" = "true" ] || { [ "${INPUT_INSTALL:-auto}" = "auto" ] && [ ! -d "node_modules" ]; }; then
+            run_bun_install
+          fi
+          TMP_LOG="$(mktemp "${RUNNER_TEMP:-/tmp}/vp-check.XXXXXX.log")"
+          trap 'rm -f "$TMP_LOG"' EXIT
+          set +o pipefail
+          bunx vp "${VP_ARGS[@]}" 2>&1 | tee "$TMP_LOG"
+          VP_RC="${PIPESTATUS[0]}"
+          set -o pipefail
+          if [ "$VP_RC" -ne 0 ]; then
+            if [ "$VP_RC" -eq 132 ] || grep -qiE 'Illegal instruction|SIGILL|Formatting could not start' "$TMP_LOG"; then
+              echo "::error::[FAIL] Native 'bunx vp' crashed on x86-64-v2 glibc host (exit ${VP_RC}, oxc-project/oxc#30164). Run this job inside 'container: image: ${TARGET_IMAGE}' or on a Docker-enabled runner."
+            fi
+            emit_outputs "" "$LIBC" "$HAS_BMI2" ""
+            exit "$VP_RC"
+          fi
+          emit_outputs "native-glibc" "$LIBC" "$HAS_BMI2" ""
+          exit 0
+        fi
+
+        RESOLVED_IMAGE="$TARGET_IMAGE"
+        PULL_POLICY="${INPUT_PULL:-auto}"
+        if [ "$PULL_POLICY" = "always" ]; then
+          if ! docker pull "$RESOLVED_IMAGE" >/dev/null 2>&1; then
+            if [ -n "$FALLBACK_IMAGE" ] && docker pull "$FALLBACK_IMAGE" >/dev/null 2>&1; then
+              echo "::warning::[WARN] Failed to pull '${RESOLVED_IMAGE}'; falling back to '${FALLBACK_IMAGE}'."
+              RESOLVED_IMAGE="$FALLBACK_IMAGE"
+            else
+              echo "::error::[FAIL] Failed to pull Alpine CI image '${RESOLVED_IMAGE}'."
+              exit 1
+            fi
+          fi
+        elif [ "$PULL_POLICY" = "auto" ]; then
+          if ! docker image inspect "$RESOLVED_IMAGE" >/dev/null 2>&1; then
+            if ! docker pull "$RESOLVED_IMAGE" >/dev/null 2>&1; then
+              if [ -n "$FALLBACK_IMAGE" ] && { docker image inspect "$FALLBACK_IMAGE" >/dev/null 2>&1 || docker pull "$FALLBACK_IMAGE" >/dev/null 2>&1; }; then
+                echo "::warning::[WARN] Failed to pull '${RESOLVED_IMAGE}'; falling back to '${FALLBACK_IMAGE}'."
+                RESOLVED_IMAGE="$FALLBACK_IMAGE"
+              else
+                echo "::error::[FAIL] Unable to inspect or pull Alpine CI image '${RESOLVED_IMAGE}'."
+                exit 1
+              fi
+            fi
+          fi
+        elif ! docker image inspect "$RESOLVED_IMAGE" >/dev/null 2>&1; then
+          echo "::error::[FAIL] pull=never set and image '${RESOLVED_IMAGE}' is not present locally."
+          exit 1
+        fi
+
+        SELF_CID="${GT_VP_CHECK_SELF_CID:-$(hostname 2>/dev/null || true)}"
+        DOOD_MODE="false"
+        MOUNT_DESTS=""
+        if [ -n "$SELF_CID" ]; then
+          MOUNT_DESTS="$(docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' "$SELF_CID" 2>/dev/null | tr -d '\r' || true)"
+          while IFS= read -r mdest; do
+            [ -z "$mdest" ] && continue
+            if [ "$ABS_WORK_DIR" = "$mdest" ] || [[ "$ABS_WORK_DIR" == "${mdest%/}/"* ]]; then
+              DOOD_MODE="true"
+              break
+            fi
+          done <<< "$MOUNT_DESTS"
+        fi
+
+        DOCKER_ARGS=(run --rm)
+        if [ "$DOOD_MODE" = "true" ]; then
+          DOCKER_ARGS+=(--volumes-from "$SELF_CID" --network "container:${SELF_CID}" -v "${ABS_WORK_DIR}/node_modules" -w "$ABS_WORK_DIR")
+        else
+          DOCKER_ARGS+=(-v "${ABS_WORK_DIR}:/work" -v "/work/node_modules" -w "/work")
+          if [ -d "${HOME}/.bun/install/cache" ]; then
+            DOCKER_ARGS+=(-v "${HOME}/.bun/install/cache:/root/.bun/install/cache")
+          fi
+        fi
+
+        CA_FILE="${NODE_EXTRA_CA_CERTS:-${SSL_CERT_FILE:-${CURL_CA_BUNDLE:-}}}"
+        if [ -n "$CA_FILE" ] && [ -f "$CA_FILE" ]; then
+          if [ "$DOOD_MODE" = "true" ]; then
+            while IFS= read -r mdest; do
+              [ -z "$mdest" ] && continue
+              if [ "$CA_FILE" = "$mdest" ] || [[ "$CA_FILE" == "${mdest%/}/"* ]]; then
+                DOCKER_ARGS+=(-e "NODE_EXTRA_CA_CERTS=${CA_FILE}" -e "SSL_CERT_FILE=${CA_FILE}" -e "CURL_CA_BUNDLE=${CA_FILE}")
+                break
+              fi
+            done <<< "$MOUNT_DESTS"
+          else
+            DOCKER_ARGS+=(-v "${CA_FILE}:/etc/ssl/certs/gt-runner-ca.crt:ro" -e "NODE_EXTRA_CA_CERTS=/etc/ssl/certs/gt-runner-ca.crt" -e "SSL_CERT_FILE=/etc/ssl/certs/gt-runner-ca.crt" -e "CURL_CA_BUNDLE=/etc/ssl/certs/gt-runner-ca.crt")
+          fi
+        fi
+
+        for ev in CI FORCE_COLOR NO_COLOR HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy NPM_CONFIG_REGISTRY BUN_INSTALL_CAFILE; do
+          if [ -n "${!ev:-}" ]; then
+            DOCKER_ARGS+=(-e "${ev}=${!ev}")
+          fi
+        done
+
+        DOCKER_ARGS+=(-e "VP_INSTALL_MODE=${INPUT_INSTALL:-auto}" -e "VP_FROZEN_LOCKFILE=${INPUT_FROZEN_LOCKFILE:-true}")
+
+        INNER_CMD='set -eu; if [ "$VP_INSTALL_MODE" = "true" ] || { [ "$VP_INSTALL_MODE" = "auto" ] && [ ! -x "node_modules/.bin/vp" ]; }; then if [ "$VP_FROZEN_LOCKFILE" = "true" ] && { [ -f "bun.lock" ] || [ -f "bun.lockb" ]; }; then bun install --frozen-lockfile; else bun install; fi; fi; exec bunx vp "$@"'
+
+        emit_outputs "docker-musl" "$LIBC" "$HAS_BMI2" "$RESOLVED_IMAGE"
+        echo "--> [VP-CHECK] Executing 'bunx vp ${VP_ARGS[*]}' in docker-musl (${RESOLVED_IMAGE}, dood=${DOOD_MODE}, cpu-has-bmi2=${HAS_BMI2})."
+        docker "${DOCKER_ARGS[@]}" "$RESOLVED_IMAGE" sh -eu -c "$INNER_CMD" vp-check "${VP_ARGS[@]}"

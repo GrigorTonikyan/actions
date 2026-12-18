@@ -20,3 +20,5 @@ FROM git.gt-web-dev.com/gt-dev/bun-node-alpine:26-1.4@sha256:<PUBLISHED_DIGEST> 
 ...
 FROM git.gt-web-dev.com/gt-dev/node-alpine-runner:26@sha256:<PUBLISHED_DIGEST> AS runner
 ```
+
+For CI jobs on `x86-64-v2` runners hitting `oxc-project/oxc#30164`, run the lint job inside `git.gt-web-dev.com/gt-dev/bun-node-alpine-ci:latest` or replace `bunx vp check` with `self:gt-dev/actions/vp-check@v1`.

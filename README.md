@@ -297,6 +297,18 @@ Fail-closed PR merge quality gate action that extracts linked Gitea closing issu
 - `unchecked-count`: Total number of unchecked acceptance criteria items across linked issues.
 - `skipped`: Whether verification was skipped (e.g. `workflow_dispatch` without PR or issue context).
 
+### 14. `vp-check`
+Musl-aware Vite+ (`vp`) runner composite action that avoids `SIGILL` (`oxc-project/oxc#30164`) on `x86-64-v2` hosts lacking BMI2 by running natively on Alpine/musl (`native-musl`) or `x86-64-v3+` glibc (`native-glibc`) and transparently routing `x86-64-v2` glibc hosts through `bun-node-alpine-ci` (`docker-musl`) with an isolated `node_modules` volume.
+
+```yaml
+- name: Verify Formatting, Linting & Types
+  uses: self:gt-dev/actions/vp-check@v1
+  with:
+    command: "check" # mode: auto | musl | native
+```
+
+**Outputs:** `execution-mode` (`native-musl`, `native-glibc`, `docker-musl`), `libc`, `cpu-has-bmi2`, and `image-used`.
+
 ---
 
 ## Container Images
@@ -346,18 +358,17 @@ jobs:
       - run: bun test:e2e
 ```
 
-### `bun-node-alpine` & `node-alpine-runner` Container Images
-Unified pre-baked Alpine Linux builder (`bun-node-alpine`) and minimal production runtime (`node-alpine-runner`) images built from immutable `@sha256:` pinned upstream digests (`containers/bun-node-alpine/VERSIONS`). Eliminates multi-stage `COPY --from` cross-base `node_modules` stalls on ZFS/`overlay2` (`metacopy=off`) filesystems, configures `libc6-compat`, trusts internal CAs when supplied via BuildKit secret `id=internal_ca`, and runs production workloads under non-root `nextjs:nodejs` (`1001:1001`).
+### `bun-node-alpine`, `bun-node-alpine-ci` & `node-alpine-runner` Container Images
+Unified pre-baked Alpine Linux builder (`bun-node-alpine`), musl CI runner (`bun-node-alpine-ci` with `bash`, `git`, `curl`, `jq`, `openssh-client`, `tar`, `zstd`, Node.js LTS, and Bun for `x86-64-v2` jobs), and minimal production runtime (`node-alpine-runner`) images built from immutable `@sha256:` pinned upstream digests (`containers/bun-node-alpine/VERSIONS`). Eliminates multi-stage `COPY --from` cross-base `node_modules` stalls on ZFS/`overlay2` (`metacopy=off`) filesystems, configures `libc6-compat`, trusts internal CAs when supplied via BuildKit secret `id=internal_ca`, and runs production workloads under non-root `nextjs:nodejs` (`1001:1001`).
 
-- **Registry Image Tags (`bun-node-alpine` builder)**:
-  - `git.gt-web-dev.com/gt-dev/bun-node-alpine:26-1.4` / `24-1.4`
-  - `git.gt-web-dev.com/gt-dev/bun-node-alpine:26.15.1-1.4.5` / `24.24.0-1.4.5`
-  - `git.gt-web-dev.com/gt-dev/bun-node-alpine:latest` (Node 26 Active LTS + Bun 1.4.5)
+- **Registry Image Tags (`bun-node-alpine` builder & `bun-node-alpine-ci` CI runner)**:
+  - `git.gt-web-dev.com/gt-dev/bun-node-alpine:26-1.4` / `24-1.4` / `latest`
+  - `git.gt-web-dev.com/gt-dev/bun-node-alpine-ci:26-1.4` / `24-1.4` / `26.15.1-1.4.5` / `latest`
 - **Registry Image Tags (`node-alpine-runner` production runtime)**:
   - `git.gt-web-dev.com/gt-dev/node-alpine-runner:26` / `24`
   - `git.gt-web-dev.com/gt-dev/node-alpine-runner:26.15.1` / `24.24.0`
   - `git.gt-web-dev.com/gt-dev/node-alpine-runner:latest` (Node 26 Active LTS)
-- **SSoT Versioning**: Base versions and `@sha256:` digests are declared in `containers/bun-node-alpine/VERSIONS` and published automatically via `.gitea/workflows/publish-alpine-images.yaml`.
+- **SSoT Versioning**: Base versions and `@sha256:` digests are declared in `containers/bun-node-alpine/VERSIONS` and published automatically via `.gitea/workflows/publish-alpine-images.yaml`. Use `container: image: git.gt-web-dev.com/gt-dev/bun-node-alpine-ci:latest` directly on `ubuntu-latest` jobs or `self:gt-dev/actions/vp-check@v1` for musl-aware Vite+ checks.
 
 ---
 
@@ -376,7 +387,7 @@ The `examples/nextjs/` directory provides copy-ready Next.js + Bun SSoT referenc
 
 Every pull request and manual dispatch undergoes automated validation via `.gitea/workflows/validate.yaml`:
 1. **Gitleaks Secret Scan**: Enforces zero credentials or tokens in repository code.
-2. **Action Manifest, Container & Workflow Validation** (`scripts/validate-actions.sh` + modular `scripts/lib/*.sh`, `scripts/test-setup-cddm.sh`, `scripts/test-setup-toolchains.sh`, `scripts/test-docker-build-push.sh`, `scripts/test-publish-release.sh`, `scripts/test-publish-release-mirror.sh`, `scripts/test-publish-release-atomic.sh`, `scripts/test-publish-release-transport.sh`, `scripts/test-resolve-release-version.sh`, and `scripts/test-verify-issue-checklists.sh`): Verifies required keys, 40-character commit-SHA pinned third-party actions, zero hardcoded internal hostnames in composite manifests, `setup-cddm` always-latest default & `SHA256SUMS.txt` verification, `@sha256:` pinned container digests, `.dockerignore` coverage, zero `CWE-78` template injection in `run:` blocks, YAML block scalar & heredoc indentation integrity, zero-warning/pure-ASCII compliance, `<= 500` line modularity ceilings across scripts/workflows, non-redundant workflow triggers, and executes all unit test suites.
+2. **Action Manifest, Container & Workflow Validation** (`scripts/validate-actions.sh` + modular `scripts/lib/*.sh`, `scripts/test-setup-cddm.sh`, `scripts/test-setup-toolchains.sh`, `scripts/test-docker-build-push.sh`, `scripts/test-publish-release.sh`, `scripts/test-publish-release-mirror.sh`, `scripts/test-publish-release-atomic.sh`, `scripts/test-publish-release-transport.sh`, `scripts/test-resolve-release-version.sh`, `scripts/test-verify-issue-checklists.sh`, and `scripts/test-vp-check.sh`): Verifies required keys, 40-character commit-SHA pinned third-party actions, zero hardcoded internal hostnames in composite manifests, `setup-cddm` always-latest default & `SHA256SUMS.txt` verification, `@sha256:` pinned container digests, `.dockerignore` coverage, zero `CWE-78` template injection in `run:` blocks, YAML block scalar & heredoc indentation integrity, zero-warning/pure-ASCII compliance, `<= 500` line modularity ceilings across scripts/workflows, non-redundant workflow triggers, and executes all unit test suites.
 3. **CDDM Policy & Duplication Gate** (`self:gt-dev/actions/setup-cddm@v1` / `./setup-cddm` + `.cddmrules.toml`): Dynamically installs the latest `gt-dev/cddm` release and runs `cddm rules check --rules .cddmrules.toml --enforce-policies` and `cddm scan --no-ignore-tests --no-ignore-mocks --detect-type4 true --enforce-policies`.
 4. **PR Quality & Merge Gate**: Required status check blocking merges until all checks pass.
 
