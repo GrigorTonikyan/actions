@@ -130,6 +130,16 @@ validate_containers_and_ignores() {
       echo "::error file=$rt_versions::PLAYWRIGHT_IMAGE_DIGEST must match containers/playwright/PLAYWRIGHT_DIGEST"
       FAILED=1
     fi
+    if [ -n "${BUN_VERSION:-}" ]; then
+      local alpine_bun_ver
+      alpine_bun_ver="$(grep -E '^BUN_VERSION=' "$alpine_versions" | cut -d= -f2 | tr -d ' \r\n')"
+      if [ "${BUN_VERSION}" != "${alpine_bun_ver}" ] || \
+         ! grep -q "ARG BUN_VERSION=${alpine_bun_ver}" "$rt_dockerfile" || \
+         { [ -f "${pw_dockerfile:-}" ] && ! grep -q "ARG BUN_VERSION=${alpine_bun_ver}" "$pw_dockerfile"; }; then
+        echo "::error::BUN_VERSION mismatch across containers/bun-node-alpine, runner-toolchains, and playwright (expected ${alpine_bun_ver})"
+        FAILED=1
+      fi
+    fi
     if ! grep -q "force-unsafe-io" "$rt_dockerfile"; then
       echo "::error file=$rt_dockerfile::Dockerfile must configure dpkg force-unsafe-io"
       FAILED=1

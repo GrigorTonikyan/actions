@@ -27,7 +27,7 @@ This repository leverages the **Gitea Runner 5.0.0 native `self:` action resolut
 ## Available Actions
 
 ### 0. `checkout`
-Zero-deprecation composite checkout action wrapping SHA-pinned `actions/checkout` (`v6.1.0`) with automatic internal loopback TLS CA trust (`setup-tls-ca@v1`), replacing `builtin:checkout` removed in Gitea Runner 6.0.0.
+Zero-deprecation composite checkout action wrapping SHA-pinned `actions/checkout` (`v7.0.1`) with automatic internal loopback TLS CA trust (`setup-tls-ca@v1`), replacing `builtin:checkout` removed in Gitea Runner 6.0.0.
 
 ```yaml
 - name: Checkout Repository
@@ -96,12 +96,12 @@ Latest-by-default (or pinned) binary installer and cryptographic verifier for CD
 - name: Setup CDDM
   uses: self:gt-dev/actions/setup-cddm@v1
   with:
-    version: "latest" # default: resolves latest release dynamically; or pin e.g. "v4.15.0"
+    version: "latest" # default: resolves latest release dynamically; or pin e.g. "v4.16.0"
     destination: "/usr/local/bin"
 ```
 
-- **Always-Latest Default & Pinning Support**: Defaults to `"latest"` by querying `${GITHUB_SERVER_URL}/api/v1/repos/<owner>/cddm/releases?limit=15` (skipping incomplete releases whose binary/checksum assets are still building and refusing silent version downgrades on API failures), while still accepting explicit semver tags (`v4.15.0` or `4.15.0`).
-- **Zero-Hardcoded Endpoint & Cryptographic SHA-256 Verification**: Derives the download base URL dynamically from `${GITHUB_SERVER_URL}`, validates against the pinned SSoT digest (`v4.15.0`) or release `SHA256SUMS.txt` automatically, and blocks all-zero placeholder checksums.
+- **Always-Latest Default & Pinning Support**: Defaults to `"latest"` by querying `${GITHUB_SERVER_URL}/api/v1/repos/<owner>/cddm/releases?limit=15` (skipping incomplete releases whose binary/checksum assets are still building and refusing silent version downgrades on API failures), while still accepting explicit semver tags (`v4.16.0` or `4.16.0`).
+- **Zero-Hardcoded Endpoint & Cryptographic SHA-256 Verification**: Derives the download base URL dynamically from `${GITHUB_SERVER_URL}`, validates against the pinned SSoT digest (`v4.16.0`) or release `SHA256SUMS.txt` automatically, and blocks all-zero placeholder checksums.
 - **Smart Upgrade & Idempotency Check**: Fast-paths when the target version is already active in `PATH`, and automatically upgrades if an older CDDM binary is pre-installed.
 - **Outputs**: Exposes `version`, `tag`, and `cached`.
 
@@ -274,8 +274,8 @@ Unified pre-cached enterprise toolchain container image (`git.gt-web-dev.com/gt-
 
 - **Registry Image Tags**:
   - `git.gt-web-dev.com/gt-dev/runner-toolchains:latest`
-  - `git.gt-web-dev.com/gt-dev/runner-toolchains:v1.2.0`
-  - `git.gt-web-dev.com/gt-dev/runner-toolchains:1.2.0`
+  - `git.gt-web-dev.com/gt-dev/runner-toolchains:v1.3.0`
+  - `git.gt-web-dev.com/gt-dev/runner-toolchains:1.3.0`
 - **SSoT Versioning**: Version and pinned digests are centrally declared in `containers/runner-toolchains/VERSIONS` and published via `.gitea/workflows/publish-runner-toolchains.yaml`.
 
 ```yaml
@@ -298,8 +298,8 @@ jobs:
 Dedicated enterprise Single Source of Truth container image built on Ubuntu 24.04 Noble with Playwright browsers, Node.js LTS, Bun, and `/etc/dpkg/dpkg.cfg.d/force-unsafe-io` pre-baked in `/ms-playwright`. Completely eliminates runtime `apt-get` package downloads, browser installs, and disk sync stalls in CI.
 
 - **Registry Image Tags**:
-  - `git.gt-web-dev.com/gt-dev/playwright-runner:v1.65.1` (Recommended: exact Playwright version pinning)
-  - `git.gt-web-dev.com/gt-dev/playwright-runner:1.65.1`
+  - `git.gt-web-dev.com/gt-dev/playwright-runner:v1.66.1` (Recommended: exact Playwright version pinning)
+  - `git.gt-web-dev.com/gt-dev/playwright-runner:1.66.1`
   - `git.gt-web-dev.com/gt-dev/playwright-runner:latest`
 - **SSoT Versioning**: Version is centrally declared in `containers/playwright/PLAYWRIGHT_VERSION` and enforced during image builds and workflow validation.
 
@@ -308,7 +308,7 @@ jobs:
   frontend-quality:
     runs-on: ubuntu-latest
     container:
-      image: git.gt-web-dev.com/gt-dev/playwright-runner:v1.65.1
+      image: git.gt-web-dev.com/gt-dev/playwright-runner:v1.66.1
     steps:
       - uses: self:gt-dev/actions/checkout@v1
       - run: bun test:e2e
@@ -319,11 +319,11 @@ Unified pre-baked Alpine Linux builder (`bun-node-alpine`) and minimal productio
 
 - **Registry Image Tags (`bun-node-alpine` builder)**:
   - `git.gt-web-dev.com/gt-dev/bun-node-alpine:26-1.4` / `24-1.4`
-  - `git.gt-web-dev.com/gt-dev/bun-node-alpine:26.13.1-1.4.4` / `24.22.3-1.4.4`
-  - `git.gt-web-dev.com/gt-dev/bun-node-alpine:latest` (Node 26 Active LTS + Bun 1.4.4)
+  - `git.gt-web-dev.com/gt-dev/bun-node-alpine:26.15.1-1.4.5` / `24.24.0-1.4.5`
+  - `git.gt-web-dev.com/gt-dev/bun-node-alpine:latest` (Node 26 Active LTS + Bun 1.4.5)
 - **Registry Image Tags (`node-alpine-runner` production runtime)**:
   - `git.gt-web-dev.com/gt-dev/node-alpine-runner:26` / `24`
-  - `git.gt-web-dev.com/gt-dev/node-alpine-runner:26.13.1` / `24.22.3`
+  - `git.gt-web-dev.com/gt-dev/node-alpine-runner:26.15.1` / `24.24.0`
   - `git.gt-web-dev.com/gt-dev/node-alpine-runner:latest` (Node 26 Active LTS)
 - **SSoT Versioning**: Base versions and `@sha256:` digests are declared in `containers/bun-node-alpine/VERSIONS` and published automatically via `.gitea/workflows/publish-alpine-images.yaml`.
 
@@ -354,7 +354,7 @@ Every pull request and manual dispatch undergoes automated validation via `.gite
 
 In accordance with enterprise development standards, this repository enforces a strict **Zero-Warning and Zero-Suppression Policy**:
 - Environment variables that silence warnings (such as `NODE_NO_WARNINGS="1"` or `NODE_OPTIONS="--no-deprecation"`) are strictly banned across all actions.
-- All third-party upstream actions are pinned to immutable 40-character commit SHAs running current Node 24 primitives (`actions/setup-python@v7.1.0`, `astral-sh/setup-uv@v10.3.3`, `oven-sh/setup-bun@v2.2.0`, `docker/login-action@v4.8.0`, `docker/build-push-action@v7.4.0`), while cache and artifact primitives (`actions/cache@v4.3.0`, `actions/upload-artifact@v4.6.2`, `actions/download-artifact@v4.3.0`) intentionally remain SHA-pinned on `@v4.x` for Gitea Actions v1 API compatibility alongside native verified binaries.
+- All third-party upstream actions are pinned to immutable 40-character commit SHAs running current Node 24 primitives (`actions/checkout@v7.0.1`, `actions/setup-python@v7.1.0`, `astral-sh/setup-uv@v10.4.2`, `oven-sh/setup-bun@v2.2.0`, `docker/login-action@v4.8.0`, `docker/build-push-action@v7.4.0`), while cache and artifact primitives (`actions/cache@v4.3.0`, `actions/upload-artifact@v4.6.2`, `actions/download-artifact@v4.3.0`) intentionally remain SHA-pinned on `@v4.x` for Gitea Actions v1 API compatibility alongside native verified binaries.
 
 ---
 

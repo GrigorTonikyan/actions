@@ -1,14 +1,14 @@
 # SSoT Versions and Immutable Base Digests for bun-node-alpine & node-alpine-runner
 # Node 26 (Lithium): Active LTS & latest safe stable major (EOL 2029-04)
 # Node 24 (Krypton): Maintenance LTS (EOL 2028-04)
-BUN_VERSION=1.4.4
+BUN_VERSION=1.4.5
 BUN_MINOR=1.4
-BUN_IMAGE=oven/bun:1.4.4-alpine@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a
+BUN_IMAGE=oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b
 
-NODE26_VERSION=26.13.1
-NODE26_IMAGE=node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
+NODE26_VERSION=26.15.1
+NODE26_IMAGE=node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
 
-NODE24_VERSION=24.22.3
-NODE24_IMAGE=node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
+NODE24_VERSION=24.24.0
+NODE24_IMAGE=node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
 
 DEFAULT_NODE_MAJOR=26

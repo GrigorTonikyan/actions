@@ -4,8 +4,8 @@
 # - runner:  Minimal Node.js LTS Alpine runtime (libc6-compat, CA trust, non-root nextjs:nodejs 1001:1001)
 # - builder: Unified Node.js LTS + pinned Bun Alpine image (eliminates cross-stage node_modules copy on ZFS/overlay2)
 
-ARG NODE_IMAGE=node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
-ARG BUN_IMAGE=oven/bun:1.4.4-alpine@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a
+ARG NODE_IMAGE=node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
+ARG BUN_IMAGE=oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b
 
 FROM ${BUN_IMAGE} AS bun-source
 

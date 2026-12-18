@@ -281,7 +281,7 @@ runs:
     - name: Set up Astral uv
       id: setup-uv
       if: ${{ inputs.uv == 'true' && steps.detect-python-uv.outputs.skip-uv != 'true' }}
-      uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       with:
         version: ${{ inputs.uv-version }}
         enable-cache: ${{ inputs.cache == 'true' }}
