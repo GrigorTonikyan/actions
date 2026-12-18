@@ -68,6 +68,7 @@ jobs:
 
           BUILDER_REPO="${REGISTRY_HOST}/${REPO_OWNER}/bun-node-alpine"
           RUNNER_REPO="${REGISTRY_HOST}/${REPO_OWNER}/node-alpine-runner"
+          CI_RUNNER_REPO="${REGISTRY_HOST}/${REPO_OWNER}/bun-node-alpine-ci"
 
           {
             echo "builder-tags<<EOF_BTAGS"
@@ -86,9 +87,19 @@ jobs:
             fi
             echo "EOF_RTAGS"
 
+            echo "ci-runner-tags<<EOF_CRTAGS"
+            echo "${CI_RUNNER_REPO}:${NODE_MAJOR}-${BUN_MINOR}"
+            echo "${CI_RUNNER_REPO}:${NODE_VER}-${BUN_VERSION}"
+            if [ "$NODE_MAJOR" = "$DEFAULT_NODE_MAJOR" ]; then
+              echo "${CI_RUNNER_REPO}:latest"
+            fi
+            echo "EOF_CRTAGS"
+
             echo "build-args<<EOF_ARGS"
             echo "NODE_IMAGE=${NODE_IMG}"
             echo "BUN_IMAGE=${BUN_IMAGE}"
+            echo "NODE_VERSION=${NODE_VER}"
+            echo "BUN_VERSION=${BUN_VERSION}"
             echo "EOF_ARGS"
           } >> "$GITHUB_OUTPUT"
 
@@ -129,12 +140,26 @@ jobs:
           build-args: ${{ steps.meta.outputs.build-args }}
           password: ${{ secrets.REGISTRY_TOKEN }}
 
+      - name: Build and Push Alpine CI Runner Image (bun-node-alpine-ci)
+        id: publish_ci_runner
+        uses: ./docker-build-push
+        with:
+          context: ./containers/bun-node-alpine
+          file: ./containers/bun-node-alpine/Dockerfile
+          target: ci-runner
+          push: "true"
+          tags: ${{ steps.meta.outputs.ci-runner-tags }}
+          build-args: ${{ steps.meta.outputs.build-args }}
+          password: ${{ secrets.REGISTRY_TOKEN }}
+
       - name: Report Published Digests
         shell: bash
         env:
           NODE_MAJOR: ${{ matrix.node_major }}
           BUILDER_DIGEST: ${{ steps.publish_builder.outputs.digest }}
           RUNNER_DIGEST: ${{ steps.publish_runner.outputs.digest }}
+          CI_RUNNER_DIGEST: ${{ steps.publish_ci_runner.outputs.digest }}
         run: |
           echo "[PASS] Published Node ${NODE_MAJOR} bun-node-alpine digest: ${BUILDER_DIGEST:-unknown}"
           echo "[PASS] Published Node ${NODE_MAJOR} node-alpine-runner digest: ${RUNNER_DIGEST:-unknown}"
+          echo "[PASS] Published Node ${NODE_MAJOR} bun-node-alpine-ci digest: ${CI_RUNNER_DIGEST:-unknown}"

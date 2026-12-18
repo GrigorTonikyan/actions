@@ -81,11 +81,17 @@ validate_containers_and_ignores() {
         echo "::error file=$alpine_dockerfile::Default ARG BUN_IMAGE does not match BUN_IMAGE in VERSIONS"
         FAILED=1
       fi
-      if ! grep -q "AS runner" "$alpine_dockerfile" || ! grep -q "AS builder" "$alpine_dockerfile"; then
-        echo "::error file=$alpine_dockerfile::Dockerfile must define both 'runner' and 'builder' stages"
+      if ! grep -q "AS runner" "$alpine_dockerfile" || ! grep -q "AS builder" "$alpine_dockerfile" || ! grep -q "AS ci-runner" "$alpine_dockerfile"; then
+        echo "::error file=$alpine_dockerfile::Dockerfile must define 'runner', 'builder', and 'ci-runner' stages"
         FAILED=1
       fi
-      echo "    Verified Alpine builder/runner SSoT (Node ${NODE26_VERSION} Active LTS/${NODE24_VERSION} LTS + Bun ${BUN_VERSION})."
+      if ! grep -q "/etc/gt-bun-node-alpine-ci" "$alpine_dockerfile" || \
+         ! grep -q "ARG NODE_VERSION=${NODE26_VERSION}" "$alpine_dockerfile" || \
+         ! grep -q "ARG BUN_VERSION=${BUN_VERSION}" "$alpine_dockerfile"; then
+        echo "::error file=$alpine_dockerfile::Dockerfile ci-runner stage must write /etc/gt-bun-node-alpine-ci and match SSoT NODE_VERSION/BUN_VERSION"
+        FAILED=1
+      fi
+      echo "    Verified Alpine builder/runner/ci-runner SSoT (Node ${NODE26_VERSION} Active LTS/${NODE24_VERSION} LTS + Bun ${BUN_VERSION})."
     fi
   fi
 
@@ -271,7 +277,7 @@ validate_ascii_and_modularity() {
   fi
 
   local mod_targets
-  mod_targets="$(find scripts .gitea/workflows examples containers -type f 2>/dev/null | sort ; printf '%s\n' "setup-cddm/action.yaml" "verify-issue-checklists/action.yaml" ".cddmrules.toml" "README.md")"
+  mod_targets="$(find scripts .gitea/workflows examples containers -type f 2>/dev/null | sort ; printf '%s\n' "setup-cddm/action.yaml" "verify-issue-checklists/action.yaml" "vp-check/action.yaml" ".cddmrules.toml" "README.md")"
   for mf in $mod_targets; do
     if [ -f "$mf" ]; then
       local line_count

@@ -127,7 +127,7 @@ runs:
       run: |
         set -euo pipefail
         PREBAKED="false"
-        if [ "${GT_PREBAKED_CONTAINER:-}" = "1" ] || [ -f "/etc/gt-runner-toolchains" ] || [ -d "/ms-playwright" ]; then
+        if [ "${GT_PREBAKED_CONTAINER:-}" = "1" ] || [ -f "/etc/gt-runner-toolchains" ] || [ -f "/etc/gt-bun-node-alpine-ci" ] || [ -d "/ms-playwright" ]; then
           PREBAKED="true"
         fi
         echo "prebaked=${PREBAKED}" >> "$GITHUB_OUTPUT"

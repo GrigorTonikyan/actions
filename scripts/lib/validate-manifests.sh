@@ -100,6 +100,13 @@ validate_composite_manifests() {
           FAILED=1
         fi
       done
+    elif [[ "$action_file" == *"vp-check"* ]]; then
+      for req_token in "setup-tls-ca" "bun-node-alpine-ci" "bmi2" "native-musl" "docker-musl" "oxc-project/oxc#30164"; do
+        if ! grep -qF "$req_token" "$action_file"; then
+          echo "::error file=$action_file::vp-check missing required marker '${req_token}'"
+          FAILED=1
+        fi
+      done
     fi
 
     check_no_template_injection_in_run "$action_file" "error"
