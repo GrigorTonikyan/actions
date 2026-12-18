@@ -30,6 +30,7 @@ for suite in \
   "./scripts/test-publish-release.sh" \
   "./scripts/test-publish-release-mirror.sh" \
   "./scripts/test-publish-release-atomic.sh" \
+  "./scripts/test-publish-release-transport.sh" \
   "./scripts/test-resolve-release-version.sh" \
   "./scripts/test-verify-issue-checklists.sh"; do
   if ! bash "$suite"; then
