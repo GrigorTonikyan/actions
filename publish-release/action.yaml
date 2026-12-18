@@ -731,6 +731,7 @@ runs:
           local deploy_key_val="$2"
           local work_dir="$3"
           local commit_msg="$4"
+          local https_remote="${SERVER_URL}/${target_repo}.git"
 
           if [ "${INPUT_DRY_RUN}" = "true" ]; then
             echo "--> [DRY-RUN] Prepared manifest commit '${commit_msg}' for ${target_repo}."
@@ -740,22 +741,38 @@ runs:
           export GIT_TERMINAL_PROMPT=0
           export GCM_INTERACTIVE=never
 
-          if [ -n "$deploy_key_val" ]; then
+          local origin_url=""
+          origin_url="$(git -C "$work_dir" remote get-url origin 2>/dev/null || true)"
+
+          if [ -n "$deploy_key_val" ] && [ "$origin_url" != "$https_remote" ]; then
             local key_file
             key_file="$(mktemp "${RUNNER_TEMP:-/tmp}/deploy-key.XXXXXX")"
             chmod 0600 "$key_file"
             printf '%s\n' "$deploy_key_val" > "$key_file"
-            export GIT_SSH_COMMAND="ssh -i ${key_file} -p ${SSH_PORT_VAL} -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
             local ssh_remote="ssh://git@${SERVER_HOST}:${SSH_PORT_VAL}/${target_repo}.git"
             git -C "$work_dir" remote set-url origin "$ssh_remote"
-            git -C "$work_dir" push origin "HEAD:${DIST_BRANCH}"
+            local ssh_rc=0
+            GIT_SSH_COMMAND="ssh -i '${key_file}' -p ${SSH_PORT_VAL} -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10" \
+              git -C "$work_dir" push origin "HEAD:${DIST_BRANCH}" || ssh_rc=$?
             rm -f "$key_file"
-            unset GIT_SSH_COMMAND
-          elif [ -n "$AUTH_TOKEN" ]; then
+            if [ "$ssh_rc" -eq 0 ]; then
+              return 0
+            fi
+            if [ -z "$AUTH_TOKEN" ]; then
+              echo "::error::SSH deploy push failed for ${target_repo} (${SERVER_HOST}:${SSH_PORT_VAL}) and no GITEA_TOKEN/RELEASE_BOT_TOKEN/GITHUB_TOKEN is available for HTTPS fallback."
+              exit 1
+            fi
+            echo "::warning::[WARN] SSH deploy push failed for ${target_repo} (${SERVER_HOST}:${SSH_PORT_VAL}); falling back to HTTPS token transport."
+          fi
+
+          if [ -n "$AUTH_TOKEN" ]; then
+            if [ "$origin_url" != "$https_remote" ]; then
+              git -C "$work_dir" remote set-url origin "$https_remote"
+            fi
             GIT_CONFIG_COUNT=1 \
             GIT_CONFIG_KEY_0="http.${SERVER_URL}/.extraHeader" \
             GIT_CONFIG_VALUE_0="Authorization: token ${AUTH_TOKEN}" \
-            git -C "$work_dir" push origin "HEAD:${DIST_BRANCH}"
+            git -C "$work_dir" -c credential.helper= push origin "HEAD:${DIST_BRANCH}"
           else
             echo "::error::Neither SSH deploy key nor GITEA_TOKEN provided to push to ${target_repo}."
             exit 1
@@ -766,6 +783,7 @@ runs:
           local target_repo="$1"
           local deploy_key_val="$2"
           local dest_dir="$3"
+          local https_remote="${SERVER_URL}/${target_repo}.git"
 
           if [ "${INPUT_DRY_RUN}" = "true" ]; then
             mkdir -p "$dest_dir"
@@ -781,14 +799,26 @@ runs:
             key_file="$(mktemp "${RUNNER_TEMP:-/tmp}/deploy-key.XXXXXX")"
             chmod 0600 "$key_file"
             printf '%s\n' "$deploy_key_val" > "$key_file"
-            GIT_SSH_COMMAND="ssh -i ${key_file} -p ${SSH_PORT_VAL} -o BatchMode=yes -o StrictHostKeyChecking=accept-new" \
-              git clone --depth 1 --branch "$DIST_BRANCH" "ssh://git@${SERVER_HOST}:${SSH_PORT_VAL}/${target_repo}.git" "$dest_dir"
+            local ssh_rc=0
+            GIT_SSH_COMMAND="ssh -i '${key_file}' -p ${SSH_PORT_VAL} -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10" \
+              git clone --depth 1 --branch "$DIST_BRANCH" "ssh://git@${SERVER_HOST}:${SSH_PORT_VAL}/${target_repo}.git" "$dest_dir" || ssh_rc=$?
             rm -f "$key_file"
-          elif [ -n "$AUTH_TOKEN" ]; then
+            if [ "$ssh_rc" -eq 0 ]; then
+              return 0
+            fi
+            [ -n "$dest_dir" ] && rm -rf "$dest_dir"
+            if [ -z "$AUTH_TOKEN" ]; then
+              echo "::error::SSH deploy clone failed for ${target_repo} (${SERVER_HOST}:${SSH_PORT_VAL}) and no GITEA_TOKEN/RELEASE_BOT_TOKEN/GITHUB_TOKEN is available for HTTPS fallback."
+              exit 1
+            fi
+            echo "::warning::[WARN] SSH deploy clone failed for ${target_repo} (${SERVER_HOST}:${SSH_PORT_VAL}); falling back to HTTPS token transport."
+          fi
+
+          if [ -n "$AUTH_TOKEN" ]; then
             GIT_CONFIG_COUNT=1 \
             GIT_CONFIG_KEY_0="http.${SERVER_URL}/.extraHeader" \
             GIT_CONFIG_VALUE_0="Authorization: token ${AUTH_TOKEN}" \
-            git clone --depth 1 --branch "$DIST_BRANCH" "${SERVER_URL}/${target_repo}.git" "$dest_dir"
+            git -c credential.helper= clone --depth 1 --branch "$DIST_BRANCH" "$https_remote" "$dest_dir"
           else
             echo "::error::Neither SSH deploy key nor GITEA_TOKEN provided to clone ${target_repo}."
             exit 1
