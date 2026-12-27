@@ -63,19 +63,20 @@ jobs:
           rm -rf "$SMOKE_DIR"
           mkdir -p "$SMOKE_DIR"
           printf '{\n  "name": "vp-smoke",\n  "private": true,\n  "devDependencies": {\n    "vite-plus": "^1.12.0"\n  }\n}\n' > "${SMOKE_DIR}/package.json"
+          printf 'node_modules/\n' > "${SMOKE_DIR}/.gitignore"
           printf 'export const ok: number = 1;\n' > "${SMOKE_DIR}/index.ts"
           cd "$SMOKE_DIR"
           bun install
           command -v vp
           vp --version
-          vp check
+          vp check index.ts
 
       - name: Verify Native-First vp-check Action
         id: vp_smoke
         uses: ./vp-check
         with:
           working-directory: ${{ runner.temp }}/vp-smoke
-          command: check
+          command: check index.ts
           mode: auto
           install: "false"
 
