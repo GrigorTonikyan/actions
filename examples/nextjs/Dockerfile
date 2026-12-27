@@ -6,10 +6,10 @@
 #
 # Once your org publishes bun-node-alpine / node-alpine-runner, you can swap the
 # base stages below to:
-#   FROM git.gt-web-dev.com/gt-dev/bun-node-alpine:26-1.4@sha256:<PUBLISHED_DIGEST> AS builder
+#   FROM git.gt-web-dev.com/gt-dev/bun-node-alpine:26-1.5@sha256:<PUBLISHED_DIGEST> AS builder
 #   FROM git.gt-web-dev.com/gt-dev/node-alpine-runner:26@sha256:<PUBLISHED_DIGEST> AS runner
 
-FROM oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b AS bun-source
+FROM oven/bun:1.5.0-alpine@sha256:7e147893b5d516a55e86dddb9e2613c9ff255533f43d88ae870f5fc86e897645 AS bun-source
 
 FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS builder
 WORKDIR /app

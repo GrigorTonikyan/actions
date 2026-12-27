@@ -6,7 +6,7 @@
 # - ci-runner: Pre-baked Alpine/musl CI runner image (bash, git, curl, jq, openssh, tar, zstd, Node LTS, Bun)
 
 ARG NODE_IMAGE=node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
-ARG BUN_IMAGE=oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b
+ARG BUN_IMAGE=oven/bun:1.5.0-alpine@sha256:7e147893b5d516a55e86dddb9e2613c9ff255533f43d88ae870f5fc86e897645
 
 FROM ${BUN_IMAGE} AS bun-source
 
@@ -59,7 +59,7 @@ LABEL org.opencontainers.image.title="Bun + Node Alpine Unified Builder" \
 FROM builder AS ci-runner
 
 ARG NODE_VERSION=26.15.1
-ARG BUN_VERSION=1.4.5
+ARG BUN_VERSION=1.5.0
 
 RUN apk add --no-cache bash coreutils curl git gzip jq openssh-client tar zstd && \
     printf 'GT_PREBAKED_CONTAINER=1\nGT_ALPINE_CI=1\nNODE_VERSION=%s\nBUN_VERSION=%s\n' \

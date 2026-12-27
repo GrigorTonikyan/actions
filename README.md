@@ -4,9 +4,9 @@ Centralized Single Source of Truth (SSoT) repository housing reusable, modular c
 
 ---
 
-## Architecture & Gitea Runner 5.0.0 Native Resolution
+## Architecture & Gitea Runner 6.0.0 Native Resolution
 
-This repository leverages the **Gitea Runner 5.0.0 native `self:` action resolution engine**:
+This repository leverages the **Gitea Runner 6.0.0 native `self:` action resolution engine**:
 
 ```yaml
 - name: Setup Toolchains
@@ -104,12 +104,12 @@ Latest-by-default (or pinned) binary installer and cryptographic verifier for CD
 - name: Setup CDDM
   uses: self:gt-dev/actions/setup-cddm@v1
   with:
-    version: "latest" # default: resolves latest release dynamically; or pin e.g. "v4.16.0"
+    version: "latest" # default: resolves latest release dynamically; or pin e.g. "v4.16.7"
     destination: "/usr/local/bin"
 ```
 
-- **Always-Latest Default & Pinning Support**: Defaults to `"latest"` by querying `${GITHUB_SERVER_URL}/api/v1/repos/<owner>/cddm/releases?limit=15` (skipping incomplete releases whose binary/checksum assets are still building and refusing silent version downgrades on API failures), while still accepting explicit semver tags (`v4.16.0` or `4.16.0`).
-- **Zero-Hardcoded Endpoint & Cryptographic SHA-256 Verification**: Derives the download base URL dynamically from `${GITHUB_SERVER_URL}`, validates against the pinned SSoT digest (`v4.16.0`) or release `SHA256SUMS.txt` automatically, and blocks all-zero placeholder checksums.
+- **Always-Latest Default & Pinning Support**: Defaults to `"latest"` by querying `${GITHUB_SERVER_URL}/api/v1/repos/<owner>/cddm/releases?limit=15` (skipping incomplete releases whose binary/checksum assets are still building and refusing silent version downgrades on API failures), while still accepting explicit semver tags (`v4.16.7` or `4.16.7`).
+- **Zero-Hardcoded Endpoint & Cryptographic SHA-256 Verification**: Derives the download base URL dynamically from `${GITHUB_SERVER_URL}`, validates against the pinned SSoT digest (`v4.16.7`) or release `SHA256SUMS.txt` automatically, and blocks all-zero placeholder checksums.
 - **Smart Upgrade & Idempotency Check**: Fast-paths when the target version is already active in `PATH`, and automatically upgrades if an older CDDM binary is pre-installed.
 - **Outputs**: Exposes `version`, `tag`, and `cached`.
 
@@ -343,12 +343,12 @@ Musl-aware Vite+ (`vp`) runner composite action that runs native-first (`mode: a
 
 ### `runner-toolchains` Container Image
 
-Unified pre-cached enterprise toolchain container image (`git.gt-web-dev.com/gt-dev/runner-toolchains:latest`) built on Ubuntu 24.04 Noble (`@sha256:` pinned) with Bun, Rust (`stable` and `nightly` with `rustfmt` and `clippy`), Mozilla `sccache` (`v0.21.0`), Astral `uv`, Python 3.13, Node.js LTS, Playwright browsers (`/ms-playwright`), C/C++/OpenSSL build dependencies (`build-essential`, `pkg-config`, `libssl-dev`, `patchelf`), and `/etc/dpkg/dpkg.cfg.d/force-unsafe-io` pre-installed. Paired with `setup-toolchains@v1` fast-path detection, this reduces per-job toolchain setup latency to near-zero.
+Unified pre-cached enterprise toolchain container image (`git.gt-web-dev.com/gt-dev/runner-toolchains:latest`) built on Ubuntu 24.04 Noble (`@sha256:` pinned) with Bun (`1.5.0`), Rust (`stable` and `nightly` with `rustfmt` and `clippy`), Mozilla `sccache` (`v0.23.0`), Astral `uv` (`0.14.0`), Python 3.13, Node.js LTS, Playwright browsers (`/ms-playwright`), C/C++/OpenSSL build dependencies (`build-essential`, `pkg-config`, `libssl-dev`, `patchelf`), and `/etc/dpkg/dpkg.cfg.d/force-unsafe-io` pre-installed. Paired with `setup-toolchains@v1` fast-path detection, this reduces per-job toolchain setup latency to near-zero.
 
 - **Registry Image Tags**:
   - `git.gt-web-dev.com/gt-dev/runner-toolchains:latest`
-  - `git.gt-web-dev.com/gt-dev/runner-toolchains:v1.3.0`
-  - `git.gt-web-dev.com/gt-dev/runner-toolchains:1.3.0`
+  - `git.gt-web-dev.com/gt-dev/runner-toolchains:v1.4.0`
+  - `git.gt-web-dev.com/gt-dev/runner-toolchains:1.4.0`
 - **SSoT Versioning**: Version and pinned digests are centrally declared in `containers/runner-toolchains/VERSIONS` and published via `.gitea/workflows/publish-runner-toolchains.yaml`.
 
 ```yaml
@@ -393,8 +393,8 @@ jobs:
 Unified pre-baked Alpine Linux builder (`bun-node-alpine`), musl CI runner (`bun-node-alpine-ci` with `bash`, `git`, `curl`, `jq`, `openssh-client`, `tar`, `zstd`, Node.js LTS, and Bun for `x86-64-v2` jobs), and minimal production runtime (`node-alpine-runner`) images built from immutable `@sha256:` pinned upstream digests (`containers/bun-node-alpine/VERSIONS`). Eliminates multi-stage `COPY --from` cross-base `node_modules` stalls on ZFS/`overlay2` (`metacopy=off`) filesystems, configures `libc6-compat`, trusts internal CAs when supplied via BuildKit secret `id=internal_ca`, and runs production workloads under non-root `nextjs:nodejs` (`1001:1001`).
 
 - **Registry Image Tags (`bun-node-alpine` builder & `bun-node-alpine-ci` CI runner)**:
-  - `git.gt-web-dev.com/gt-dev/bun-node-alpine:26-1.4` / `24-1.4` / `latest`
-  - `git.gt-web-dev.com/gt-dev/bun-node-alpine-ci:26-1.4` / `24-1.4` / `26.15.1-1.4.5` / `latest`
+  - `git.gt-web-dev.com/gt-dev/bun-node-alpine:26-1.5` / `24-1.5` / `latest`
+  - `git.gt-web-dev.com/gt-dev/bun-node-alpine-ci:26-1.5` / `24-1.5` / `26.15.1-1.5.0` / `latest`
 - **Registry Image Tags (`node-alpine-runner` production runtime)**:
   - `git.gt-web-dev.com/gt-dev/node-alpine-runner:26` / `24`
   - `git.gt-web-dev.com/gt-dev/node-alpine-runner:26.15.1` / `24.24.0`
