@@ -27,7 +27,11 @@ cat > "${MOCK_BIN}/bunx" << 'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$MOCK_BUNX_LOG"
 if [ "${MOCK_BUNX_RC:-0}" -ne 0 ]; then
-  echo "error: Formatting could not start" >&2
+  if [ "${MOCK_BUNX_RC}" -eq 132 ]; then
+    echo "error: Formatting could not start" >&2
+  else
+    echo "error: Lint failed" >&2
+  fi
   exit "${MOCK_BUNX_RC}"
 fi
 EOF
@@ -148,16 +152,28 @@ CASE_CREATE_NODE_MODULES="false" GT_VP_CHECK_ARCH="aarch64" run_vp_case
 assert_vp_outputs "Case 3" "native-glibc" "n/a" ""
 echo "    [PASS] Case 3: mode=auto on glibc aarch64 executes natively"
 
-# Case 4: mode=auto on glibc x86_64 without bmi2 + host Docker -> docker-musl
+# Case 4: mode=auto on glibc x86_64 without bmi2 runs natively when bunx vp succeeds (zero Docker, zero warnings)
 GT_VP_CHECK_CPUINFO_FILE="$CPU_NO_BMI2" run_vp_case
+assert_vp_outputs "Case 4a" "native-glibc" "false" ""
+assert_eq "$(wc -l < "${LAST_CASE_DIR}/docker.log" | tr -d ' ')" "0" "Case 4a zero docker calls"
+assert_not_contains "$(cat "${LAST_CASE_DIR}/log")" "::warning::" "Case 4a zero warnings"
+# Normal lint failure (exit 1, not SIGILL) fails fast without Docker retry
+if GT_VP_CHECK_CPUINFO_FILE="$CPU_NO_BMI2" MOCK_BUNX_RC="1" run_vp_case; then
+  echo "[FAIL] Case 4b: expected normal lint error exit 1 to fail"
+  exit 1
+fi
+assert_eq "$(wc -l < "${LAST_CASE_DIR}/docker.log" | tr -d ' ')" "0" "Case 4b zero docker calls on lint error"
+# Legacy SIGILL (exit 132) falls back to docker-musl with isolated node_modules
+GT_VP_CHECK_CPUINFO_FILE="$CPU_NO_BMI2" MOCK_BUNX_RC="132" run_vp_case
 dlog4="$(cat "${LAST_CASE_DIR}/docker.log")"
-assert_vp_outputs "Case 4" "docker-musl" "false" "git.gt-web-dev.com/gt-dev/bun-node-alpine-ci:latest"
-assert_contains "$dlog4" ":/work -v /work/node_modules -w /work" "Case 4 isolates node_modules"
-assert_contains "$dlog4" "vp-check check" "Case 4 forwards vp args"
-echo "    [PASS] Case 4: x86-64-v2 glibc host routes to docker-musl with isolated node_modules"
+assert_vp_outputs "Case 4c" "docker-musl" "false" "git.gt-web-dev.com/gt-dev/bun-node-alpine-ci:latest"
+assert_contains "$dlog4" ":/work -v /work/node_modules -w /work" "Case 4c isolates node_modules"
+assert_contains "$dlog4" "vp-check check" "Case 4c forwards vp args"
+assert_contains "$(cat "${LAST_CASE_DIR}/log")" "vite-plus >= 1.12.0" "Case 4c recommends vite-plus upgrade"
+echo "    [PASS] Case 4: mode=auto is native-first on x86-64-v2, fails fast on lint errors, falls back on SIGILL"
 
-# Case 5: DooD mode + bun-node-alpine-ci pull failure falls back to bun-node-alpine:latest
-CASE_CREATE_NODE_MODULES="true" GT_VP_CHECK_CPUINFO_FILE="$CPU_NO_BMI2" \
+# Case 5: DooD mode + bun-node-alpine-ci pull failure falls back to bun-node-alpine:latest on SIGILL
+CASE_CREATE_NODE_MODULES="true" GT_VP_CHECK_CPUINFO_FILE="$CPU_NO_BMI2" MOCK_BUNX_RC="132" \
   GT_VP_CHECK_SELF_CID="runner-cid-123" MOCK_DOOD_CID="runner-cid-123" MOCK_DOOD_MOUNT="/" \
   MOCK_PULL_FAIL_IMAGE="git.gt-web-dev.com/gt-dev/bun-node-alpine-ci:latest" run_vp_case
 dlog5="$(cat "${LAST_CASE_DIR}/docker.log")"
@@ -176,17 +192,21 @@ if GT_VP_CHECK_CPUINFO_FILE="$CPU_NO_BMI2" MOCK_DOCKER_INFO_OK="false" MOCK_BUNX
   exit 1
 fi
 assert_contains "$(cat "${LAST_CASE_DIR}/log")" "oxc-project/oxc#30164" "Case 6b cites oxc#30164"
+assert_contains "$(cat "${LAST_CASE_DIR}/log")" "vite-plus >= 1.12.0" "Case 6b cites vite-plus >= 1.12.0"
 assert_contains "$(cat "${LAST_CASE_DIR}/log")" "bun-node-alpine-ci:latest" "Case 6b suggests Alpine CI container"
 echo "    [PASS] Case 6: no-Docker fallback passes when native works and diagnoses SIGILL 132"
 
-# Case 7: mode=musl on glibc without Docker fails closed without invoking bunx
+# Case 7: mode=musl on glibc: (7a) with Docker runs docker-musl directly, (7b) without Docker fails closed
+INPUT_MODE="musl" run_vp_case
+assert_vp_outputs "Case 7a" "docker-musl" "true" "git.gt-web-dev.com/gt-dev/bun-node-alpine-ci:latest"
+assert_eq "$(wc -l < "${LAST_CASE_DIR}/bunx.log" | tr -d ' ')" "0" "Case 7a zero bunx calls"
 if INPUT_MODE="musl" MOCK_HIDE_DOCKER="true" run_vp_case; then
-  echo "[FAIL] Case 7: expected mode=musl without Docker to fail"
+  echo "[FAIL] Case 7b: expected mode=musl without Docker to fail"
   exit 1
 fi
-assert_eq "$(wc -l < "${LAST_CASE_DIR}/bunx.log" | tr -d ' ')" "0" "Case 7 zero bunx calls"
-assert_contains "$(cat "${LAST_CASE_DIR}/log")" "mode=musl requested on glibc host without Docker" "Case 7 fail message"
-echo "    [PASS] Case 7: mode=musl without Docker fails closed"
+assert_eq "$(wc -l < "${LAST_CASE_DIR}/bunx.log" | tr -d ' ')" "0" "Case 7b zero bunx calls"
+assert_contains "$(cat "${LAST_CASE_DIR}/log")" "mode=musl requested on glibc host without Docker" "Case 7b fail message"
+echo "    [PASS] Case 7: mode=musl runs docker-musl with Docker and fails closed without Docker"
 
 # Case 8: mode=native on x86-64-v2 forces native execution without Docker
 INPUT_MODE="native" GT_VP_CHECK_CPUINFO_FILE="$CPU_NO_BMI2" run_vp_case
@@ -202,9 +222,9 @@ fi
 assert_contains "$(cat "${LAST_CASE_DIR}/log")" "Unsafe shell metacharacter rejected" "Case 9 error message"
 echo "    [PASS] Case 9: unsafe shell metacharacters rejected"
 
-# Case 10: custom command, install=false, and explicit image override
+# Case 10: custom command, install=false, and explicit image override on SIGILL fallback
 INPUT_COMMAND="fmt --check" INPUT_INSTALL="false" INPUT_IMAGE="registry.local/custom:1.0" \
-  GT_VP_CHECK_CPUINFO_FILE="$CPU_NO_BMI2" run_vp_case
+  GT_VP_CHECK_CPUINFO_FILE="$CPU_NO_BMI2" MOCK_BUNX_RC="132" run_vp_case
 dlog10="$(cat "${LAST_CASE_DIR}/docker.log")"
 assert_vp_outputs "Case 10" "docker-musl" "false" "registry.local/custom:1.0"
 assert_contains "$dlog10" "VP_INSTALL_MODE=false" "Case 10 install=false passed"

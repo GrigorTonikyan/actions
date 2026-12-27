@@ -1158,6 +1158,7 @@ runs:
         INPUT_BODY_FILE: ${{ inputs.body-file }}
         INPUT_DRAFT: ${{ inputs.draft }}
         INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        INPUT_TARGET_COMMITISH: ${{ inputs.target-commitish }}
         INPUT_DRY_RUN: ${{ inputs.dry-run }}
         INPUT_SOURCE_PRIVATE: ${{ inputs.source-private }}
         INPUT_TARGET_PRIVATE: ${{ env.MOCK_TARGET_PRIVATE }}
@@ -1224,8 +1225,11 @@ runs:
         GITEA_AUTH_CFG=""
         GH_AUTH_CFG=""
         GH_PAYLOAD_FILE=""
+        SYNC_RESP_FILE=""
+        GH_FALLBACK_FILE=""
+        GH_REF_PAYLOAD_FILE=""
         cleanup_mirror_tmp() {
-          for tmpf in "$GITEA_AUTH_CFG" "$GH_AUTH_CFG" "$GH_PAYLOAD_FILE"; do
+          for tmpf in "$GITEA_AUTH_CFG" "$GH_AUTH_CFG" "$GH_PAYLOAD_FILE" "$SYNC_RESP_FILE" "${SYNC_RESP_FILE:+${SYNC_RESP_FILE}.err}" "$GH_FALLBACK_FILE" "${GH_FALLBACK_FILE:+${GH_FALLBACK_FILE}.err}" "$GH_REF_PAYLOAD_FILE"; do
             if [ -n "$tmpf" ] && [ -f "$tmpf" ]; then
               rm -f "$tmpf"
             fi
@@ -1408,12 +1412,28 @@ runs:
         fi
 
         # Verify tag exists on GitHub; if missing due to async push-mirror lag, trigger sync and poll briefly
+        GH_TARGET_COMMITISH=""
         TAG_ENC="$(jq -rn --arg v "$TAG_NAME" '$v | @uri')"
         GH_TAG_REF_URL="${GH_API_BASE}/repos/${GH_REPO}/git/ref/tags/${TAG_ENC}"
         if ! curl -fsSL -K "$GH_AUTH_CFG" "$GH_TAG_REF_URL" >/dev/null 2>&1; then
           echo "--> [GITHUB-MIRROR] Tag '${TAG_NAME}' not yet present on ${GH_REPO}; triggering Gitea push_mirrors-sync..."
           if [ -n "$GITEA_AUTH_CFG" ]; then
-            curl -fsSL -X POST -K "$GITEA_AUTH_CFG" "${SERVER_URL}/api/v1/repos/${REPO_SLUG}/push_mirrors-sync" >/dev/null 2>&1 || true
+            SYNC_RESP_FILE="$(mktemp "${RUNNER_TEMP:-/tmp}/gitea-sync-resp.XXXXXX")"
+            SYNC_HTTP_CODE="$(curl -sS -o "$SYNC_RESP_FILE" -w '%{http_code}' -X POST -K "$GITEA_AUTH_CFG" "${SERVER_URL}/api/v1/repos/${REPO_SLUG}/push_mirrors-sync" 2>"${SYNC_RESP_FILE}.err" || true)"
+            SYNC_BODY_SNIPPET="$(head -c 300 "$SYNC_RESP_FILE" 2>/dev/null | tr '\r\n' ' ' | sed 's/[[:space:]]\+/ /g' || true)"
+            SYNC_ERR_SNIPPET="$(head -c 300 "${SYNC_RESP_FILE}.err" 2>/dev/null | tr '\r\n' ' ' | sed 's/[[:space:]]\+/ /g' || true)"
+            rm -f "$SYNC_RESP_FILE" "${SYNC_RESP_FILE}.err"
+            SYNC_RESP_FILE=""
+            case "$SYNC_HTTP_CODE" in
+              2[0-9][0-9])
+                echo "--> [GITHUB-MIRROR] Gitea push_mirrors-sync accepted (HTTP ${SYNC_HTTP_CODE})."
+                ;;
+              *)
+                echo "::warning::[GITHUB-MIRROR] Gitea push_mirrors-sync returned HTTP ${SYNC_HTTP_CODE:-000}${SYNC_BODY_SNIPPET:+ (response: ${SYNC_BODY_SNIPPET})}${SYNC_ERR_SNIPPET:+ (stderr: ${SYNC_ERR_SNIPPET})}."
+                ;;
+            esac
+          else
+            echo "::warning::[GITHUB-MIRROR] Skipping Gitea push_mirrors-sync because no Gitea auth token is available."
           fi
           POLL_ATTEMPTS="${GITHUB_MIRROR_TAG_POLL_ATTEMPTS:-12}"
           POLL_INTERVAL="${GITHUB_MIRROR_TAG_POLL_INTERVAL:-5}"
@@ -1429,8 +1449,55 @@ runs:
             fi
           done
           if [ "$TAG_READY" != "true" ]; then
-            echo "::error::Tag '${TAG_NAME}' was not found on GitHub mirror '${GH_REPO}' after triggering push_mirrors-sync and polling."
-            exit 1
+            CANDIDATE_COMMIT="${INPUT_TARGET_COMMITISH:-${GITHUB_SHA:-}}"
+            if [ -z "$CANDIDATE_COMMIT" ]; then
+              echo "::error::Tag '${TAG_NAME}' was not found on GitHub mirror '${GH_REPO}' after triggering push_mirrors-sync and polling (no target-commitish or GITHUB_SHA available for fallback)."
+              exit 1
+            fi
+            CANDIDATE_ENC="$(jq -rn --arg v "$CANDIDATE_COMMIT" '$v | @uri')"
+            GH_FALLBACK_FILE="$(mktemp "${RUNNER_TEMP:-/tmp}/gh-commit-check.XXXXXX")"
+            COMMIT_HTTP_CODE="$(curl -sS -o "$GH_FALLBACK_FILE" -w '%{http_code}' -K "$GH_AUTH_CFG" "${GH_API_BASE}/repos/${GH_REPO}/commits/${CANDIDATE_ENC}" 2>"${GH_FALLBACK_FILE}.err" || true)"
+            if [ "$COMMIT_HTTP_CODE" != "200" ]; then
+              COMMIT_SNIPPET="$(head -c 300 "$GH_FALLBACK_FILE" 2>/dev/null | tr '\r\n' ' ' | sed 's/[[:space:]]\+/ /g' || true)"
+              rm -f "$GH_FALLBACK_FILE" "${GH_FALLBACK_FILE}.err"
+              GH_FALLBACK_FILE=""
+              echo "::error::Tag '${TAG_NAME}' was not found on GitHub mirror '${GH_REPO}' after triggering push_mirrors-sync and polling, and commit '${CANDIDATE_COMMIT}' is not present on '${GH_REPO}' (HTTP ${COMMIT_HTTP_CODE:-000}${COMMIT_SNIPPET:+: ${COMMIT_SNIPPET}})."
+              exit 1
+            fi
+            RESOLVED_GH_SHA="$(jq -r '.sha // empty' < "$GH_FALLBACK_FILE" 2>/dev/null || true)"
+            if [ -z "$RESOLVED_GH_SHA" ]; then
+              RESOLVED_GH_SHA="$CANDIDATE_COMMIT"
+            fi
+            GH_REF_PAYLOAD_FILE="$(mktemp "${RUNNER_TEMP:-/tmp}/gh-ref-payload.XXXXXX.json")"
+            jq -n --arg ref "refs/tags/${TAG_NAME}" --arg sha "$RESOLVED_GH_SHA" '{ref: $ref, sha: $sha}' > "$GH_REF_PAYLOAD_FILE"
+            REF_HTTP_CODE="$(curl -sS -o "$GH_FALLBACK_FILE" -w '%{http_code}' -X POST -K "$GH_AUTH_CFG" -H "Content-Type: application/json" --data-binary @"$GH_REF_PAYLOAD_FILE" "${GH_API_BASE}/repos/${GH_REPO}/git/refs" 2>"${GH_FALLBACK_FILE}.err" || true)"
+            REF_SNIPPET="$(head -c 300 "$GH_FALLBACK_FILE" 2>/dev/null | tr '\r\n' ' ' | sed 's/[[:space:]]\+/ /g' || true)"
+            rm -f "$GH_REF_PAYLOAD_FILE" "$GH_FALLBACK_FILE" "${GH_FALLBACK_FILE}.err"
+            GH_REF_PAYLOAD_FILE=""
+            GH_FALLBACK_FILE=""
+            case "$REF_HTTP_CODE" in
+              200|201)
+                TAG_READY="true"
+                GH_TARGET_COMMITISH="$RESOLVED_GH_SHA"
+                echo "--> [GITHUB-MIRROR] Created tag ref 'refs/tags/${TAG_NAME}' at ${RESOLVED_GH_SHA} on ${GH_REPO} via Git Data API fallback."
+                ;;
+              422)
+                if curl -fsSL -K "$GH_AUTH_CFG" "$GH_TAG_REF_URL" >/dev/null 2>&1; then
+                  TAG_READY="true"
+                  GH_TARGET_COMMITISH="$RESOLVED_GH_SHA"
+                  echo "--> [GITHUB-MIRROR] Tag ref 'refs/tags/${TAG_NAME}' appeared concurrently on ${GH_REPO} (HTTP 422 race resolved)."
+                else
+                  echo "::warning::[GITHUB-MIRROR] POST /git/refs returned HTTP 422${REF_SNIPPET:+ (${REF_SNIPPET})}; falling back to target_commitish=${RESOLVED_GH_SHA} on release creation."
+                  GH_TARGET_COMMITISH="$RESOLVED_GH_SHA"
+                  TAG_READY="fallback-commitish"
+                fi
+                ;;
+              *)
+                echo "::warning::[GITHUB-MIRROR] POST /git/refs returned HTTP ${REF_HTTP_CODE:-000}${REF_SNIPPET:+ (${REF_SNIPPET})}; falling back to target_commitish=${RESOLVED_GH_SHA} on release creation."
+                GH_TARGET_COMMITISH="$RESOLVED_GH_SHA"
+                TAG_READY="fallback-commitish"
+                ;;
+            esac
           fi
         fi
 
@@ -1446,13 +1513,24 @@ runs:
         fi
 
         GH_PAYLOAD_FILE="$(mktemp "${RUNNER_TEMP:-/tmp}/gh-release-payload.XXXXXX.json")"
-        jq -n \
-          --arg tag "$TAG_NAME" \
-          --arg name "$REL_TITLE" \
-          --arg body "$REL_BODY" \
-          --argjson draft "$IS_DRAFT" \
-          --argjson prerelease "$IS_PRERELEASE" \
-          '{tag_name: $tag, name: $name, body: $body, draft: $draft, prerelease: $prerelease}' > "$GH_PAYLOAD_FILE"
+        if [ -n "$GH_TARGET_COMMITISH" ]; then
+          jq -n \
+            --arg tag "$TAG_NAME" \
+            --arg target_commitish "$GH_TARGET_COMMITISH" \
+            --arg name "$REL_TITLE" \
+            --arg body "$REL_BODY" \
+            --argjson draft "$IS_DRAFT" \
+            --argjson prerelease "$IS_PRERELEASE" \
+            '{tag_name: $tag, target_commitish: $target_commitish, name: $name, body: $body, draft: $draft, prerelease: $prerelease}' > "$GH_PAYLOAD_FILE"
+        else
+          jq -n \
+            --arg tag "$TAG_NAME" \
+            --arg name "$REL_TITLE" \
+            --arg body "$REL_BODY" \
+            --argjson draft "$IS_DRAFT" \
+            --argjson prerelease "$IS_PRERELEASE" \
+            '{tag_name: $tag, name: $name, body: $body, draft: $draft, prerelease: $prerelease}' > "$GH_PAYLOAD_FILE"
+        fi
 
         if [ -n "$GH_REL_ID" ]; then
           echo "--> [GITHUB-MIRROR] Updating existing GitHub release ID ${GH_REL_ID} on ${GH_REPO} (${TAG_NAME})..."

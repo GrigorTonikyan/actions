@@ -132,4 +132,56 @@ assert_eq "$(get_gh_output "${LAST_CASE_DIR}/output" "github-release-id")" "777"
 assert_contains "$(cat "${LAST_CASE_DIR}/curl-cfg.log")" "Authorization: Bearer ghp-legacy-fallback-token" "Case 8 fallback token via -K"
 echo "    [PASS] Case 8: GITHUB_MIRROR_TOKEN fallback works when GH_MIRROR_TOKEN is unset"
 
+# Case 9: push_mirrors-sync HTTP 403 logs warning status and response snippet, then falls back cleanly
+GH_MIRROR_TOKEN="ghp-secret-mirror-token" \
+  INPUT_GITHUB_MIRROR_REPO="GrigorTonikyan/cddm" \
+  MOCK_TAG_NEVER_READY="true" \
+  MOCK_SYNC_HTTP_CODE="403" \
+  MOCK_SYNC_BODY='{"message":"user should have permission"}' \
+  run_mirror_case
+assert_contains "$(cat "${LAST_CASE_DIR}/log")" "HTTP 403" "Case 9 logs HTTP 403"
+assert_contains "$(cat "${LAST_CASE_DIR}/log")" "user should have permission" "Case 9 logs sync response snippet"
+assert_eq "$(get_gh_output "${LAST_CASE_DIR}/output" "github-release-id")" "777" "Case 9 succeeds via fallback"
+echo "    [PASS] Case 9: push_mirrors-sync non-2xx status and snippet logged cleanly"
+
+# Case 10: Lagging tag triggers Git Data API POST /git/refs + target_commitish release creation
+GH_MIRROR_TOKEN="ghp-secret-mirror-token" \
+  INPUT_GITHUB_MIRROR_REPO="GrigorTonikyan/cddm" \
+  INPUT_TARGET_COMMITISH="abc123def456" \
+  MOCK_TAG_NEVER_READY="true" \
+  run_mirror_case
+assert_contains "$(cat "${LAST_CASE_DIR}/http.log")" "GET https://api.github.example/repos/GrigorTonikyan/cddm/commits/abc123def456" "Case 10 verifies commit exists"
+assert_contains "$(cat "${LAST_CASE_DIR}/http.log")" "POST https://api.github.example/repos/GrigorTonikyan/cddm/git/refs" "Case 10 creates tag ref"
+assert_contains "$(cat "${LAST_CASE_DIR}/http.log")" "refs/tags/v4.15.0" "Case 10 tag ref payload"
+assert_contains "$(cat "${LAST_CASE_DIR}/http.log")" '"target_commitish": "abc123def456"' "Case 10 passes target_commitish"
+assert_eq "$(get_gh_output "${LAST_CASE_DIR}/output" "github-release-id")" "777" "Case 10 created release id"
+echo "    [PASS] Case 10: creates missing GitHub tag ref via POST /git/refs and passes target_commitish"
+
+# Case 11: POST /git/refs HTTP 422 race resolves when tag ref appears concurrently
+GH_MIRROR_TOKEN="ghp-secret-mirror-token" \
+  INPUT_GITHUB_MIRROR_REPO="GrigorTonikyan/cddm" \
+  MOCK_TAG_NEVER_READY="true" \
+  MOCK_GIT_REFS_HTTP_CODE="422" \
+  MOCK_GIT_REFS_RACE_CREATE="true" \
+  run_mirror_case
+assert_contains "$(cat "${LAST_CASE_DIR}/log")" "HTTP 422 race resolved" "Case 11 race resolved log"
+assert_eq "$(get_gh_output "${LAST_CASE_DIR}/output" "github-release-id")" "777" "Case 11 created release id"
+echo "    [PASS] Case 11: HTTP 422 race on POST /git/refs re-verifies tag ref cleanly"
+
+# Case 12: Missing commit on GitHub (404) fails closed with zero POST /git/refs or /releases calls
+case12_rc=0
+GH_MIRROR_TOKEN="ghp-secret-mirror-token" \
+  INPUT_GITHUB_MIRROR_REPO="GrigorTonikyan/cddm" \
+  MOCK_TAG_NEVER_READY="true" \
+  MOCK_COMMIT_HTTP_CODE="404" \
+  run_mirror_case || case12_rc=$?
+if [ "$case12_rc" -eq 0 ]; then
+  echo "[FAIL] Case 12: expected missing commit on GitHub to fail closed"
+  exit 1
+fi
+assert_contains "$(cat "${LAST_CASE_DIR}/log")" "is not present on 'GrigorTonikyan/cddm'" "Case 12 error mentions missing commit"
+assert_not_contains "$(cat "${LAST_CASE_DIR}/http.log")" "POST https://api.github.example/repos/GrigorTonikyan/cddm/git/refs" "Case 12 zero git/refs POST"
+assert_not_contains "$(cat "${LAST_CASE_DIR}/http.log")" "POST https://api.github.example/repos/GrigorTonikyan/cddm/releases" "Case 12 zero releases POST"
+echo "    [PASS] Case 12: missing commit on GitHub fails closed without creating ref or release"
+
 echo "[PASS] All publish-release GitHub mirroring tests passed!"

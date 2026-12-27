@@ -138,4 +138,57 @@ assert_eq "$(get_gh_output "${c4}/output" "enabled")" "false" "Case 4 enabled=fa
 assert_contains "$(cat "${c4}/log")" "::warning::" "Case 4 emits warning"
 echo "    [PASS] Case 4: missing sccache warns gracefully without breaking build"
 
-echo "[PASS] All setup-toolchains sccache tests passed!"
+BUN_PATH_SCRIPT="${TMP_ROOT}/setup-bun-path.sh"
+extract_action_step "$ACTION_FILE" "Expose Workspace & Vite+ Binaries on PATH" "$BUN_PATH_SCRIPT"
+
+run_bun_path_case() {
+  local cid="$1"
+  local path_val="$2"
+  local case_dir="${TMP_ROOT}/${cid}"
+  mkdir -p "${case_dir}/home" "${case_dir}/ws" "${case_dir}/tmp"
+  : > "${case_dir}/gh_path"; : > "${case_dir}/output"
+  LAST_CASE_DIR="$case_dir"
+  (
+    cd "${case_dir}/ws"
+    export PATH="$path_val" HOME="${case_dir}/home" BUN_INSTALL="${case_dir}/home/.bun"
+    export GITHUB_WORKSPACE="${case_dir}/ws" GITHUB_PATH="${case_dir}/gh_path" GITHUB_OUTPUT="${case_dir}/output"
+    export RUNNER_TEMP="${case_dir}/tmp" GT_BUN_SHIM_DIR="${case_dir}/shims"
+    bash "$BUN_PATH_SCRIPT"
+  ) > "${case_dir}/log" 2>&1
+}
+
+# Case 5: No pre-installed vp -> creates shims, does not create node_modules/, resolves root & nested local bin
+run_bun_path_case "case5" "/usr/bin:/bin"
+c5="${LAST_CASE_DIR}"
+[ ! -d "${c5}/ws/node_modules" ] || { echo "[FAIL] Case 5: must not create empty node_modules/"; exit 1; }
+assert_eq "$(get_gh_output "${c5}/output" "vp-path")" "${c5}/shims/vp" "Case 5 vp-path output"
+assert_contains "$(cat "${c5}/gh_path")" "${c5}/ws/node_modules/.bin" "Case 5 exposes workspace node_modules/.bin"
+assert_contains "$(cat "${c5}/gh_path")" "${c5}/shims" "Case 5 exposes shim dir"
+for b in vp vpx vpr; do
+  [ -x "${c5}/shims/${b}" ] || { echo "[FAIL] Case 5: missing executable shim ${b}"; exit 1; }
+done
+mkdir -p "${c5}/ws/node_modules/.bin" "${c5}/ws/apps/web"
+printf '#!/usr/bin/env bash\necho "local-vp:$*"\n' > "${c5}/ws/node_modules/.bin/vp"
+chmod +x "${c5}/ws/node_modules/.bin/vp"
+assert_eq "$(cd "${c5}/ws" && PATH="${c5}/shims:/usr/bin:/bin" vp --version)" "local-vp:--version" "Case 5 root shim dispatches local vp"
+assert_eq "$(cd "${c5}/ws/apps/web" && GITHUB_WORKSPACE="${c5}/ws" PATH="${c5}/shims:/usr/bin:/bin" vp check)" "local-vp:check" "Case 5 nested shim dispatches local vp"
+echo "    [PASS] Case 5: workspace-aware vp/vpx/vpr shims created without creating node_modules/"
+
+# Case 6: Shim falls back to bunx -p vite-plus when local node_modules/.bin/vp is absent
+mkdir -p "${c5}/mock-bunx"
+printf '#!/usr/bin/env bash\necho "bunx:$*"\n' > "${c5}/mock-bunx/bunx"
+chmod +x "${c5}/mock-bunx/bunx"
+mkdir -p "${c5}/empty-ws"
+assert_eq "$(cd "${c5}/empty-ws" && GITHUB_WORKSPACE="${c5}/empty-ws" PATH="${c5}/shims:${c5}/mock-bunx:/usr/bin:/bin" vp check)" "bunx:-p vite-plus vp check" "Case 6 bunx fallback"
+echo "    [PASS] Case 6: shim falls back to bunx -p vite-plus when local bin is absent"
+
+# Case 7: Pre-installed vp in ~/.vite-plus/bin skips shim creation and outputs existing binary path
+mkdir -p "${TMP_ROOT}/case7/home/.vite-plus/bin"
+printf '#!/usr/bin/env bash\nexit 0\n' > "${TMP_ROOT}/case7/home/.vite-plus/bin/vp"
+chmod +x "${TMP_ROOT}/case7/home/.vite-plus/bin/vp"
+run_bun_path_case "case7" "/usr/bin:/bin"
+assert_eq "$(get_gh_output "${LAST_CASE_DIR}/output" "vp-path")" "${LAST_CASE_DIR}/home/.vite-plus/bin/vp" "Case 7 pre-installed vp-path"
+[ ! -d "${LAST_CASE_DIR}/shims" ] || { echo "[FAIL] Case 7: must not create shims when vp is already available"; exit 1; }
+echo "    [PASS] Case 7: pre-installed vp in ~/.vite-plus/bin skips shim creation"
+
+echo "[PASS] All setup-toolchains tests passed!"

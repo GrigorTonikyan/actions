@@ -77,6 +77,9 @@ outputs:
   bun-skipped:
     description: "Whether oven-sh/setup-bun was skipped due to pre-installed Bun detection"
     value: ${{ steps.detect-bun.outputs.skip }}
+  vp-path:
+    description: "Resolved path to active Vite+ (vp) binary or workspace-aware shim on PATH"
+    value: ${{ steps.setup-bun-path.outputs.vp-path }}
   uv-version:
     description: "Resolved Astral uv version active in PATH"
     value: ${{ steps.detect-python-uv.outputs.skip-uv == 'true' && steps.detect-python-uv.outputs.uv-version || steps.setup-uv.outputs.uv-version }}
@@ -301,6 +304,85 @@ runs:
       uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       with:
         bun-version: ${{ inputs.bun-version }}
+
+    - name: Expose Workspace & Vite+ Binaries on PATH
+      id: setup-bun-path
+      if: ${{ inputs.bun == 'true' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        append_gh_path() {
+          local dir="$1"
+          [ -z "$dir" ] && return 0
+          case ":${PATH}:" in
+            *":${dir}:"*) ;;
+            *)
+              export PATH="${dir}:${PATH}"
+              ;;
+          esac
+          if [ -n "${GITHUB_PATH:-}" ]; then
+            if [ ! -f "$GITHUB_PATH" ] || ! grep -qxF "$dir" "$GITHUB_PATH" 2>/dev/null; then
+              printf '%s\n' "$dir" >> "$GITHUB_PATH"
+            fi
+          fi
+        }
+
+        append_gh_path "${BUN_INSTALL:-${HOME}/.bun}/bin"
+        if [ -d "${HOME}/.vite-plus/bin" ]; then
+          append_gh_path "${HOME}/.vite-plus/bin"
+        fi
+
+        WORKSPACE_DIR="${GITHUB_WORKSPACE:-$(pwd)}"
+        append_gh_path "${WORKSPACE_DIR}/node_modules/.bin"
+
+        if command -v vp >/dev/null 2>&1; then
+          EXISTING_VP="$(command -v vp)"
+          echo "vp-path=${EXISTING_VP}" >> "$GITHUB_OUTPUT"
+          echo "--> [PATH] Vite+ binary already on PATH at ${EXISTING_VP}; exposed ${WORKSPACE_DIR}/node_modules/.bin."
+          exit 0
+        fi
+
+        SHIM_DIR="${GT_BUN_SHIM_DIR:-${RUNNER_TEMP:-/tmp}/gt-bun-shims}"
+        mkdir -p "$SHIM_DIR"
+
+        for shim_bin in vp vpx vpr; do
+          shim_file="${SHIM_DIR}/${shim_bin}"
+          printf '%s\n' \
+            '#!/usr/bin/env bash' \
+            'set -euo pipefail' \
+            'bin_name="$(basename "$0")"' \
+            'self_path="$(readlink -f "$0" 2>/dev/null || printf '\''%s'\'' "$0")"' \
+            'dir="$PWD"' \
+            'while true; do' \
+            '  cand="${dir}/node_modules/.bin/${bin_name}"' \
+            '  if [ -x "$cand" ]; then' \
+            '    cand_real="$(readlink -f "$cand" 2>/dev/null || printf '\''%s'\'' "$cand")"' \
+            '    if [ "$cand_real" != "$self_path" ]; then' \
+            '      exec "$cand" "$@"' \
+            '    fi' \
+            '  fi' \
+            '  parent="$(dirname "$dir")"' \
+            '  [ "$parent" = "$dir" ] && break' \
+            '  dir="$parent"' \
+            'done' \
+            'if [ -n "${GITHUB_WORKSPACE:-}" ]; then' \
+            '  cand="${GITHUB_WORKSPACE}/node_modules/.bin/${bin_name}"' \
+            '  if [ -x "$cand" ]; then' \
+            '    cand_real="$(readlink -f "$cand" 2>/dev/null || printf '\''%s'\'' "$cand")"' \
+            '    if [ "$cand_real" != "$self_path" ]; then' \
+            '      exec "$cand" "$@"' \
+            '    fi' \
+            '  fi' \
+            'fi' \
+            'exec bunx -p vite-plus "${bin_name}" "$@"' \
+            > "$shim_file"
+          chmod +x "$shim_file"
+        done
+
+        append_gh_path "$SHIM_DIR"
+        echo "vp-path=${SHIM_DIR}/vp" >> "$GITHUB_OUTPUT"
+        echo "--> [PATH] Exposed ${WORKSPACE_DIR}/node_modules/.bin and workspace-aware vp/vpx/vpr shims at ${SHIM_DIR}."
 
     - name: Cache Bun Dependencies
       if: ${{ inputs.bun == 'true' && inputs.cache == 'true' }}
