@@ -16,7 +16,7 @@ ARG PLAYWRIGHT_BASE_IMAGE=mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51
 FROM ${PLAYWRIGHT_BASE_IMAGE}
 
 ARG PLAYWRIGHT_VERSION=1.66.1
-ARG BUN_VERSION=1.4.5
+ARG BUN_VERSION=1.5.0
 
 # Set environment variables for noninteractive CI execution
 ENV DEBIAN_FRONTEND=noninteractive \
