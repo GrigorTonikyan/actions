@@ -68,7 +68,7 @@ patterns = [
   "package-lock.json",
   "pnpm-lock.yaml",
   "bun.lockb",
-  ".github/**"
+  ".github/**",
 ]
 severity = "error"
 remediation = "Use Vite+ unified toolchain (vp check) with bun.lock and .gitea/workflows/*.yaml"

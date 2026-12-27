@@ -40,19 +40,71 @@ jobs:
         shell: bash
         run: cddm scan . --no-ignore-tests --no-ignore-mocks --detect-type4 true --enforce-policies --fail-threshold 10.0
 
+  smoke-vp:
+    name: Smoke Test setup-toolchains & vp-check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: self:gt-dev/actions/checkout@v1
+        with:
+          fetch-depth: 1
+
+      - name: Setup Bun Toolchain
+        uses: ./setup-toolchains
+        with:
+          bun: "true"
+          cache: "true"
+
+      - name: Verify Direct vp Check via setup-toolchains
+        shell: bash
+        run: |
+          set -euo pipefail
+          SMOKE_DIR="${RUNNER_TEMP}/vp-smoke"
+          rm -rf "$SMOKE_DIR"
+          mkdir -p "$SMOKE_DIR"
+          printf '{\n  "name": "vp-smoke",\n  "private": true,\n  "devDependencies": {\n    "vite-plus": "^1.12.0"\n  }\n}\n' > "${SMOKE_DIR}/package.json"
+          printf 'node_modules/\n' > "${SMOKE_DIR}/.gitignore"
+          printf 'export const ok: number = 1;\n' > "${SMOKE_DIR}/index.ts"
+          cd "$SMOKE_DIR"
+          bun install
+          command -v vp
+          vp --version
+          vp check index.ts
+
+      - name: Verify Native-First vp-check Action
+        id: vp_smoke
+        uses: ./vp-check
+        with:
+          working-directory: ${{ runner.temp }}/vp-smoke
+          command: check index.ts
+          mode: auto
+          install: "false"
+
+      - name: Assert Native glibc Execution Mode
+        shell: bash
+        env:
+          EXEC_MODE: ${{ steps.vp_smoke.outputs.execution-mode }}
+        run: |
+          if [ "$EXEC_MODE" != "native-glibc" ]; then
+            echo "[FAIL] Expected vp-check execution-mode=native-glibc, got '${EXEC_MODE}'."
+            exit 1
+          fi
+          echo "[PASS] vp-check executed natively (execution-mode=${EXEC_MODE})."
+
   ci-gate:
     name: PR Quality & Merge Gate
     runs-on: ubuntu-latest
     if: always()
-    needs: [validate]
+    needs: [validate, smoke-vp]
     steps:
       - name: Verify Quality Gate
         shell: bash
         env:
           VALIDATE_RESULT: ${{ needs.validate.result }}
+          SMOKE_VP_RESULT: ${{ needs.smoke-vp.result }}
         run: |
-          if [ "$VALIDATE_RESULT" != "success" ]; then
-            echo "[FAIL] Actions validation job did not succeed (status: ${VALIDATE_RESULT})."
+          if [ "$VALIDATE_RESULT" != "success" ] || [ "$SMOKE_VP_RESULT" != "success" ]; then
+            echo "[FAIL] Validation did not succeed (validate=${VALIDATE_RESULT}, smoke-vp=${SMOKE_VP_RESULT})."
             exit 1
           fi
-          echo "[PASS] All actions and container validation checks passed successfully."
+          echo "[PASS] All actions, container, and live vp smoke validation checks passed successfully."

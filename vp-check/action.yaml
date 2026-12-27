@@ -1,5 +1,5 @@
 name: "Vite+ Check (musl-aware)"
-description: "Runs Vite+ (vp) checks natively or inside an Alpine/musl container on x86-64-v2 hosts lacking BMI2 (oxc-project/oxc#30164)"
+description: "Runs Vite+ (vp) checks native-first and falls back to Alpine/musl Docker on legacy oxc-project/oxc#30164 SIGILL crashes"
 inputs:
   command:
     description: "Vite+ subcommand and arguments passed to 'bunx vp'"
@@ -10,7 +10,7 @@ inputs:
     required: false
     default: "."
   mode:
-    description: "Execution mode: auto (Docker musl on x86-64-v2 without BMI2), musl, or native"
+    description: "Execution mode: auto (native-first; Docker musl fallback on legacy SIGILL), musl, or native"
     required: false
     default: "auto"
   install:
@@ -210,14 +210,7 @@ runs:
           fi
         fi
 
-        NEEDS_MUSL="false"
-        if [ "${INPUT_MODE:-auto}" = "musl" ]; then
-          NEEDS_MUSL="true"
-        elif [ "${INPUT_MODE:-auto}" = "auto" ] && [ "$LIBC" = "glibc" ] && [ "$HAS_BMI2" = "false" ]; then
-          NEEDS_MUSL="true"
-        fi
-
-        if [ "$LIBC" = "musl" ] || [ "$NEEDS_MUSL" = "false" ]; then
+        if [ "$LIBC" = "musl" ] || [ "${INPUT_MODE:-auto}" = "native" ] || { [ "${INPUT_MODE:-auto}" = "auto" ] && { [ "$LIBC" != "glibc" ] || [ "$HAS_BMI2" != "false" ]; }; }; then
           EXEC_MODE="native-${LIBC}"
           cd "$ABS_WORK_DIR"
           if [ "${INPUT_INSTALL:-auto}" = "true" ] || { [ "${INPUT_INSTALL:-auto}" = "auto" ] && [ ! -d "node_modules" ]; }; then
@@ -229,38 +222,50 @@ runs:
           exit 0
         fi
 
-        DOCKER_OK="false"
-        if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
-          DOCKER_OK="true"
-        fi
+        check_docker_ok() {
+          command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1
+        }
 
-        if [ "$DOCKER_OK" != "true" ]; then
-          if [ "${INPUT_MODE:-auto}" = "musl" ]; then
+        if [ "${INPUT_MODE:-auto}" = "auto" ]; then
+          if command -v bun >/dev/null 2>&1 && command -v bunx >/dev/null 2>&1; then
+            cd "$ABS_WORK_DIR"
+            if [ "${INPUT_INSTALL:-auto}" = "true" ] || { [ "${INPUT_INSTALL:-auto}" = "auto" ] && [ ! -d "node_modules" ]; }; then
+              run_bun_install
+            fi
+            TMP_LOG="$(mktemp "${RUNNER_TEMP:-/tmp}/vp-check.XXXXXX.log")"
+            trap 'rm -f "$TMP_LOG"' EXIT
+            set +o pipefail
+            bunx vp "${VP_ARGS[@]}" 2>&1 | tee "$TMP_LOG"
+            VP_RC="${PIPESTATUS[0]}"
+            set -o pipefail
+            if [ "$VP_RC" -eq 0 ]; then
+              emit_outputs "native-glibc" "$LIBC" "$HAS_BMI2" ""
+              exit 0
+            fi
+            IS_SIGILL="false"
+            if [ "$VP_RC" -eq 132 ] || grep -qiE 'Illegal instruction|SIGILL|Formatting could not start' "$TMP_LOG"; then
+              IS_SIGILL="true"
+            fi
+            if [ "$IS_SIGILL" != "true" ]; then
+              emit_outputs "" "$LIBC" "$HAS_BMI2" ""
+              exit "$VP_RC"
+            fi
+            if check_docker_ok; then
+              echo "::warning::[WARN] Native 'bunx vp' crashed with SIGILL on x86-64-v2 glibc (oxc-project/oxc#30164); upgrade to vite-plus >= 1.12.0 (oxfmt >= 0.84.0 / oxlint >= 1.99.0). Falling back to docker-musl (${TARGET_IMAGE})."
+            else
+              echo "::error::[FAIL] Native 'bunx vp' crashed on x86-64-v2 glibc host (exit ${VP_RC}, oxc-project/oxc#30164). Upgrade to vite-plus >= 1.12.0, or run inside 'container: image: ${TARGET_IMAGE}' / a Docker-enabled runner."
+              emit_outputs "" "$LIBC" "$HAS_BMI2" ""
+              exit "$VP_RC"
+            fi
+          elif ! check_docker_ok; then
             emit_outputs "" "$LIBC" "$HAS_BMI2" ""
-            echo "::error::[FAIL] mode=musl requested on glibc host without Docker access. Run job with 'container: image: ${TARGET_IMAGE}' or on 'runs-on: highperf'."
+            echo "::error::[FAIL] Neither bun/bunx nor Docker is available on host to run vp-check."
             exit 1
           fi
-
-          echo "::warning::[WARN] x86-64-v2 glibc host lacks BMI2 (oxc-project/oxc#30164) and Docker is unavailable; trying native bunx vp. Prefer 'container: image: ${TARGET_IMAGE}'."
-          cd "$ABS_WORK_DIR"
-          if [ "${INPUT_INSTALL:-auto}" = "true" ] || { [ "${INPUT_INSTALL:-auto}" = "auto" ] && [ ! -d "node_modules" ]; }; then
-            run_bun_install
-          fi
-          TMP_LOG="$(mktemp "${RUNNER_TEMP:-/tmp}/vp-check.XXXXXX.log")"
-          trap 'rm -f "$TMP_LOG"' EXIT
-          set +o pipefail
-          bunx vp "${VP_ARGS[@]}" 2>&1 | tee "$TMP_LOG"
-          VP_RC="${PIPESTATUS[0]}"
-          set -o pipefail
-          if [ "$VP_RC" -ne 0 ]; then
-            if [ "$VP_RC" -eq 132 ] || grep -qiE 'Illegal instruction|SIGILL|Formatting could not start' "$TMP_LOG"; then
-              echo "::error::[FAIL] Native 'bunx vp' crashed on x86-64-v2 glibc host (exit ${VP_RC}, oxc-project/oxc#30164). Run this job inside 'container: image: ${TARGET_IMAGE}' or on a Docker-enabled runner."
-            fi
-            emit_outputs "" "$LIBC" "$HAS_BMI2" ""
-            exit "$VP_RC"
-          fi
-          emit_outputs "native-glibc" "$LIBC" "$HAS_BMI2" ""
-          exit 0
+        elif ! check_docker_ok; then
+          emit_outputs "" "$LIBC" "$HAS_BMI2" ""
+          echo "::error::[FAIL] mode=musl requested on glibc host without Docker access. Run job with 'container: image: ${TARGET_IMAGE}' or on 'runs-on: highperf'."
+          exit 1
         fi
 
         RESOLVED_IMAGE="$TARGET_IMAGE"

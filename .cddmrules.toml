@@ -13,7 +13,7 @@ patterns = [
   "package-lock.json",
   "pnpm-lock.yaml",
   "bun.lockb",
-  ".github/**"
+  ".github/**",
 ]
 severity = "error"
 remediation = "Use .gitea/workflows/*.yaml, Vite+, and bun.lock per enterprise CI/CD standards"
@@ -88,10 +88,7 @@ name = "playwright-version-container-sync"
 description = "Ensure Playwright container SSoT version matches Dockerfiles and runner-toolchains VERSIONS"
 source_file = "containers/playwright/PLAYWRIGHT_VERSION"
 source_regex = '^([0-9]+\.[0-9]+\.[0-9]+)$'
-target_files = [
-  "containers/playwright/Dockerfile",
-  "containers/runner-toolchains/VERSIONS"
-]
+target_files = ["containers/playwright/Dockerfile", "containers/runner-toolchains/VERSIONS"]
 target_regex = 'PLAYWRIGHT_VERSION=([0-9]+\.[0-9]+\.[0-9]+)'
 severity = "error"
 remediation = "Synchronize PLAYWRIGHT_VERSION across containers/playwright/ and containers/runner-toolchains/VERSIONS"

@@ -66,7 +66,7 @@ validate_composite_manifests() {
         echo "::error file=$action_file::setup-toolchains references invalid floating setup-uv tag without semver patch"
         FAILED=1
       fi
-      for req_token in "setup-tls-ca" "nextjs-cache:" "detect-bun" "detect-python-uv" "detect-rust" "setup-sccache" "RUSTC_WRAPPER" "CARGO_INCREMENTAL=0"; do
+      for req_token in "setup-tls-ca" "nextjs-cache:" "detect-bun" "setup-bun-path" "detect-python-uv" "detect-rust" "setup-sccache" "RUSTC_WRAPPER" "CARGO_INCREMENTAL=0"; do
         if ! grep -q "$req_token" "$action_file"; then
           echo "::error file=$action_file::setup-toolchains missing required fast-path/input marker '${req_token}'"
           FAILED=1
@@ -80,7 +80,7 @@ validate_composite_manifests() {
         fi
       done
     elif [[ "$action_file" == *"publish-release"* ]]; then
-      for req_token in "setup-tls-ca" "0{64}" "GIT_TERMINAL_PROMPT=0" "GCM_INTERACTIVE=never" "dispatch-homebrew" "dispatch-scoop" "dispatch-winget" "extra-binaries" "scoop-autoupdate" "mirror-github" "GH_MIRROR_TOKEN" "ATOMIC_STAGE" "falling back to HTTPS token transport" "ConnectTimeout"; do
+      for req_token in "setup-tls-ca" "0{64}" "GIT_TERMINAL_PROMPT=0" "GCM_INTERACTIVE=never" "dispatch-homebrew" "dispatch-scoop" "dispatch-winget" "extra-binaries" "scoop-autoupdate" "mirror-github" "GH_MIRROR_TOKEN" "ATOMIC_STAGE" "falling back to HTTPS token transport" "ConnectTimeout" "git/refs"; do
         if ! grep -q "$req_token" "$action_file"; then
           echo "::error file=$action_file::publish-release missing required marker '${req_token}'"
           FAILED=1
