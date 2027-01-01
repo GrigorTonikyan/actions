@@ -22,9 +22,9 @@ inputs:
     required: false
     default: "/usr/local/bin"
   token:
-    description: "Optional access token for authenticating against private CDDM release repositories"
+    description: "Access token for authenticating against Gitea/CDDM release APIs (defaults to github.token for REQUIRE_SIGNIN_VIEW=true instances; falls back to GITEA_TOKEN/GITHUB_TOKEN)"
     required: false
-    default: ""
+    default: "${{ github.token }}"
 
 outputs:
   version:
@@ -115,10 +115,11 @@ runs:
         trap 'rm -rf "$TMP_DIR"' EXIT
 
         CURL_AUTH_ARGS=()
-        if [ -n "${INPUT_TOKEN:-}" ]; then
+        API_TOKEN="${INPUT_TOKEN:-${GITEA_TOKEN:-${GITHUB_TOKEN:-}}}"
+        if [ -n "$API_TOKEN" ]; then
           CURL_AUTH_CFG="${TMP_DIR}/curl-auth.cfg"
           umask 077
-          printf 'header = "Authorization: token %s"\n' "$INPUT_TOKEN" > "$CURL_AUTH_CFG"
+          printf 'header = "Authorization: token %s"\n' "$API_TOKEN" > "$CURL_AUTH_CFG"
           umask 022
           CURL_AUTH_ARGS=(-K "$CURL_AUTH_CFG")
         fi

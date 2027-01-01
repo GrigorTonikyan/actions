@@ -91,20 +91,83 @@ jobs:
           fi
           echo "[PASS] vp-check executed natively (execution-mode=${EXEC_MODE})."
 
+  smoke-registries:
+    name: Smoke Test setup-registries Cargo Auth
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: self:gt-dev/actions/checkout@v1
+        with:
+          fetch-depth: 1
+
+      - name: Setup Rust Toolchain
+        uses: self:gt-dev/actions/setup-toolchains@v1
+        with:
+          bun: "false"
+          rust: "true"
+          rust-components: ""
+          cache: "false"
+
+      - name: Configure Private Gitea Cargo Registry
+        uses: ./setup-registries
+        with:
+          pypi: "false"
+          npm: "false"
+          cargo: "true"
+          token: ${{ github.token }}
+
+      - name: Verify Authenticated Cargo Sparse Registry Query
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${CARGO_REGISTRY_GLOBAL_CREDENTIAL_PROVIDERS:-}" != "cargo:token" ]; then
+            echo "[FAIL] Expected CARGO_REGISTRY_GLOBAL_CREDENTIAL_PROVIDERS=cargo:token, got '${CARGO_REGISTRY_GLOBAL_CREDENTIAL_PROVIDERS:-}'."
+            exit 1
+          fi
+          if [ "${CARGO_REGISTRIES_GITEA_CREDENTIAL_PROVIDER:-}" != "cargo:token" ]; then
+            echo "[FAIL] Expected CARGO_REGISTRIES_GITEA_CREDENTIAL_PROVIDER=cargo:token, got '${CARGO_REGISTRIES_GITEA_CREDENTIAL_PROVIDER:-}'."
+            exit 1
+          fi
+          if [ -z "${CARGO_REGISTRIES_GITEA_INDEX:-}" ]; then
+            echo "[FAIL] Expected CARGO_REGISTRIES_GITEA_INDEX to be set."
+            exit 1
+          fi
+          ACTIVE_CARGO_HOME="${CARGO_HOME:-${HOME}/.cargo}"
+          for f in "${ACTIVE_CARGO_HOME}/config.toml" "${ACTIVE_CARGO_HOME}/credentials.toml"; do
+            if [ ! -f "$f" ]; then
+              echo "[FAIL] Missing expected Cargo config file: ${f}"
+              exit 1
+            fi
+            perms="$(stat -c '%a' "$f")"
+            if [ "$perms" != "600" ]; then
+              echo "[FAIL] Expected mode 600 on ${f}, got '${perms}'."
+              exit 1
+            fi
+          done
+          grep -q 'cargo:token' "${ACTIVE_CARGO_HOME}/config.toml"
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "[FAIL] setup-registries left untracked or modified files in workspace."
+            git status --short
+            exit 1
+          fi
+          cargo search --registry gitea cddm-cli --limit 1
+          echo "[PASS] Authenticated Cargo sparse registry config and query verified."
+
   ci-gate:
     name: PR Quality & Merge Gate
     runs-on: ubuntu-latest
     if: always()
-    needs: [validate, smoke-vp]
+    needs: [validate, smoke-vp, smoke-registries]
     steps:
       - name: Verify Quality Gate
         shell: bash
         env:
           VALIDATE_RESULT: ${{ needs.validate.result }}
           SMOKE_VP_RESULT: ${{ needs.smoke-vp.result }}
+          SMOKE_REGISTRIES_RESULT: ${{ needs.smoke-registries.result }}
         run: |
-          if [ "$VALIDATE_RESULT" != "success" ] || [ "$SMOKE_VP_RESULT" != "success" ]; then
-            echo "[FAIL] Validation did not succeed (validate=${VALIDATE_RESULT}, smoke-vp=${SMOKE_VP_RESULT})."
+          if [ "$VALIDATE_RESULT" != "success" ] || [ "$SMOKE_VP_RESULT" != "success" ] || [ "$SMOKE_REGISTRIES_RESULT" != "success" ]; then
+            echo "[FAIL] Validation did not succeed (validate=${VALIDATE_RESULT}, smoke-vp=${SMOKE_VP_RESULT}, smoke-registries=${SMOKE_REGISTRIES_RESULT})."
             exit 1
           fi
-          echo "[PASS] All actions, container, and live vp smoke validation checks passed successfully."
+          echo "[PASS] All actions, container, live vp, and Cargo registry smoke validation checks passed successfully."

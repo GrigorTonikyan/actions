@@ -107,6 +107,20 @@ validate_composite_manifests() {
           FAILED=1
         fi
       done
+    elif [[ "$action_file" == *"setup-registries"* ]]; then
+      for req_token in "setup-tls-ca" "global-credential-providers" "cargo:token" "CARGO_REGISTRY_GLOBAL_CREDENTIAL_PROVIDERS" "CARGO_HOME"; do
+        if ! grep -qF "$req_token" "$action_file"; then
+          echo "::error file=$action_file::setup-registries missing required marker '${req_token}'"
+          FAILED=1
+        fi
+      done
+    elif [[ "$action_file" == *"setup-cddm"* ]]; then
+      for req_token in "setup-tls-ca" "github.token" "GITHUB_TOKEN"; do
+        if ! grep -qF "$req_token" "$action_file"; then
+          echo "::error file=$action_file::setup-cddm missing required marker '${req_token}'"
+          FAILED=1
+        fi
+      done
     fi
 
     check_no_template_injection_in_run "$action_file" "error"
