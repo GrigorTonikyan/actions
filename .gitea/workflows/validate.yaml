@@ -94,13 +94,19 @@ jobs:
   smoke-registries:
     name: Smoke Test setup-registries Cargo Auth
     runs-on: ubuntu-latest
-    container:
-      image: git.gt-web-dev.com/gt-dev/runner-toolchains:latest
     steps:
       - name: Checkout Code
         uses: self:gt-dev/actions/checkout@v1
         with:
           fetch-depth: 1
+
+      - name: Setup Rust Toolchain
+        uses: self:gt-dev/actions/setup-toolchains@v1
+        with:
+          bun: "false"
+          rust: "true"
+          rust-components: ""
+          cache: "false"
 
       - name: Configure Private Gitea Cargo Registry
         uses: ./setup-registries
