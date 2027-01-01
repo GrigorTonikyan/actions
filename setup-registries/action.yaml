@@ -95,6 +95,7 @@ runs:
 
         if [ "${INPUT_PYPI}" = "true" ]; then
           mkdir -p "${HOME}/.config/uv"
+          umask 077
           {
             printf 'native-tls = true\n'
             printf '[[index]]\n'
@@ -102,6 +103,7 @@ runs:
             printf 'url = "%s"\n' "${PYPI_SIMPLE}"
           } > "${HOME}/.config/uv/uv.toml"
           chmod 600 "${HOME}/.config/uv/uv.toml"
+          umask 022
           if [ -n "${GITHUB_ENV:-}" ]; then
             {
               echo "UV_SYSTEM_CERTS=true"
@@ -118,6 +120,7 @@ runs:
         fi
 
         if [ "${INPUT_NPM}" = "true" ]; then
+          umask 077
           {
             printf '@%s:registry=%s\n' "${OWNER}" "${NPM_URL}"
             if [ -f "${CA_BUNDLE}" ]; then
@@ -141,29 +144,81 @@ runs:
             fi
           } > "${HOME}/.bunfig.toml"
           chmod 600 "${HOME}/.bunfig.toml"
+          umask 022
         fi
 
         if [ "${INPUT_CARGO}" = "true" ]; then
           CARGO_NAME="${INPUT_CARGO_NAME:-gitea}"
-          mkdir -p "${HOME}/.cargo"
-          {
-            printf '[registries.%s]\n' "${CARGO_NAME}"
-            printf 'index = "%s"\n' "${CARGO_URL}"
-            printf 'credential-provider = ["cargo:token"]\n\n'
-            if [ -f "${CA_BUNDLE}" ]; then
-              printf '[http]\n'
-              printf 'cainfo = "%s"\n\n' "${CA_BUNDLE}"
+          CARGO_ENV_NAME="$(printf '%s' "${CARGO_NAME}" | tr '[:lower:]-' '[:upper:]_')"
+          if ! printf '%s\n' "${CARGO_ENV_NAME}" | grep -qE '^[A-Z0-9_]+$'; then
+            echo "::error::Invalid cargo-registry-name '${CARGO_NAME}'. Expected alphanumeric, hyphen, or underscore characters."
+            exit 1
+          fi
+
+          PRIMARY_CARGO_DIR="${CARGO_HOME:-${HOME}/.cargo}"
+          if ! { mkdir -p "${PRIMARY_CARGO_DIR}" 2>/dev/null && [ -w "${PRIMARY_CARGO_DIR}" ]; }; then
+            PRIMARY_CARGO_DIR="${HOME}/.cargo"
+            mkdir -p "${PRIMARY_CARGO_DIR}"
+            if [ -n "${GITHUB_ENV:-}" ]; then
+              echo "CARGO_HOME=${PRIMARY_CARGO_DIR}" >> "$GITHUB_ENV"
             fi
-            printf '[net]\n'
-            printf 'git-fetch-with-cli = true\n'
-          } > "${HOME}/.cargo/config.toml"
-          chmod 600 "${HOME}/.cargo/config.toml"
+          fi
+
+          CARGO_TOKEN_VAL=""
           if [ -n "${INPUT_TOKEN:-}" ]; then
+            case "${INPUT_TOKEN}" in
+              "Bearer "*|"token "*)
+                CARGO_TOKEN_VAL="${INPUT_TOKEN}"
+                ;;
+              *)
+                CARGO_TOKEN_VAL="Bearer ${INPUT_TOKEN}"
+                ;;
+            esac
+          fi
+
+          write_cargo_dir() {
+            local target_dir="$1"
+            mkdir -p "${target_dir}"
+            umask 077
             {
+              printf '[registry]\n'
+              printf 'global-credential-providers = ["cargo:token"]\n\n'
               printf '[registries.%s]\n' "${CARGO_NAME}"
-              printf 'token = "Bearer %s"\n' "${INPUT_TOKEN}"
-            } > "${HOME}/.cargo/credentials.toml"
-            chmod 600 "${HOME}/.cargo/credentials.toml"
+              printf 'index = "%s"\n' "${CARGO_URL}"
+              printf 'credential-provider = "cargo:token"\n\n'
+              if [ -f "${CA_BUNDLE}" ]; then
+                printf '[http]\n'
+                printf 'cainfo = "%s"\n\n' "${CA_BUNDLE}"
+              fi
+              printf '[net]\n'
+              printf 'git-fetch-with-cli = true\n'
+            } > "${target_dir}/config.toml"
+            chmod 600 "${target_dir}/config.toml"
+            if [ -n "${CARGO_TOKEN_VAL}" ]; then
+              {
+                printf '[registries.%s]\n' "${CARGO_NAME}"
+                printf 'token = "%s"\n' "${CARGO_TOKEN_VAL}"
+              } > "${target_dir}/credentials.toml"
+              chmod 600 "${target_dir}/credentials.toml"
+            fi
+            umask 022
+          }
+
+          write_cargo_dir "${PRIMARY_CARGO_DIR}"
+          if [ "${PRIMARY_CARGO_DIR}" != "${HOME}/.cargo" ] && mkdir -p "${HOME}/.cargo" 2>/dev/null && [ -w "${HOME}/.cargo" ]; then
+            write_cargo_dir "${HOME}/.cargo"
+          fi
+
+          if [ -n "${GITHUB_ENV:-}" ]; then
+            {
+              echo "CARGO_REGISTRY_GLOBAL_CREDENTIAL_PROVIDERS=cargo:token"
+              echo "CARGO_REGISTRIES_${CARGO_ENV_NAME}_INDEX=${CARGO_URL}"
+              echo "CARGO_REGISTRIES_${CARGO_ENV_NAME}_CREDENTIAL_PROVIDER=cargo:token"
+              if [ -f "${CA_BUNDLE}" ]; then
+                echo "CARGO_HTTP_CAINFO=${CA_BUNDLE}"
+              fi
+              echo "CARGO_NET_GIT_FETCH_WITH_CLI=true"
+            } >> "$GITHUB_ENV"
           fi
         fi
 

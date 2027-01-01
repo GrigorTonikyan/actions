@@ -22,9 +22,10 @@ validate_containers_and_ignores
 validate_workflows_and_examples
 validate_ascii_and_modularity
 
-echo "--> [7/7] Running setup-cddm, setup-toolchains, docker-build-push, publish-release, resolve-release-version, verify-issue-checklists, and vp-check unit test suites..."
+echo "--> [7/7] Running setup-cddm, setup-registries, setup-toolchains, docker-build-push, publish-release, resolve-release-version, verify-issue-checklists, and vp-check unit test suites..."
 for suite in \
   "./scripts/test-setup-cddm.sh" \
+  "./scripts/test-setup-registries.sh" \
   "./scripts/test-setup-toolchains.sh" \
   "./scripts/test-docker-build-push.sh" \
   "./scripts/test-publish-release.sh" \

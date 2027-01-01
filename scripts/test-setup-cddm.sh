@@ -13,26 +13,11 @@ fi
 TMP_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TMP_ROOT"' EXIT
 
-INSTALL_SCRIPT="${TMP_ROOT}/install-cddm.sh"
-awk '
-  BEGIN { in_step = 0; in_run = 0 }
-  /^    - name: Install Latest or Pinned Verified CDDM Binary/ { in_step = 1; next }
-  in_step && /^    - name: / { exit }
-  in_step && /^      run: \|/ { in_run = 1; next }
-  in_step && in_run {
-    sub(/\r$/, "")
-    if ($0 ~ /^    - name: / || $0 ~ /^      [a-zA-Z0-9_-]+:/) {
-      exit
-    }
-    sub(/^        /, "")
-    print
-  }
-' "$ACTION_FILE" > "$INSTALL_SCRIPT"
+# shellcheck source=scripts/lib/test-assertions.sh
+source "${SCRIPT_DIR}/lib/test-assertions.sh"
 
-if [ ! -s "$INSTALL_SCRIPT" ]; then
-  echo "[FAIL] Failed to extract install script from ${ACTION_FILE}"
-  exit 1
-fi
+INSTALL_SCRIPT="${TMP_ROOT}/install-cddm.sh"
+extract_action_step "$ACTION_FILE" "Install Latest or Pinned Verified CDDM Binary" "$INSTALL_SCRIPT"
 
 FIXTURES_DIR="${TMP_ROOT}/fixtures"
 mkdir -p "$FIXTURES_DIR"
@@ -209,6 +194,8 @@ EOF
     export INPUT_SERVER_URL="${INPUT_SERVER_URL:-https://example.invalid}"
     export INPUT_DESTINATION="${case_dir}/dest"
     export INPUT_TOKEN="${INPUT_TOKEN:-}"
+    export GITHUB_TOKEN="${MOCK_GITHUB_TOKEN:-}"
+    export GITEA_TOKEN="${MOCK_GITEA_TOKEN:-}"
     export MOCK_LATEST_TAG="${MOCK_LATEST_TAG:-v4.12.0}"
     export MOCK_INCOMPLETE_TAG="${MOCK_INCOMPLETE_TAG:-}"
     export MOCK_LATEST_FAIL="${MOCK_LATEST_FAIL:-false}"
@@ -218,17 +205,6 @@ EOF
     bash "$INSTALL_SCRIPT"
   ) > "${case_dir}/log" 2>&1 || rc=$?
   return "$rc"
-}
-
-assert_eq() {
-  local actual="$1"
-  local expected="$2"
-  local label="$3"
-  if [ "$actual" != "$expected" ]; then
-    echo "[FAIL] ${label}: expected '${expected}', got '${actual}'"
-    cat "${LAST_CASE_DIR}/log"
-    exit 1
-  fi
 }
 
 echo "--> Running setup-cddm unit test suite..."
@@ -315,5 +291,41 @@ PREINSTALLED_CDDM_VER="" MOCK_INCOMPLETE_TAG="v4.13.0" MOCK_LATEST_TAG="v4.12.0"
 assert_eq "$(grep '^version=' "${LAST_CASE_DIR}/output" | cut -d= -f2)" "4.12.0" "Case 10 skips incomplete release"
 assert_eq "$(grep '^tag=' "${LAST_CASE_DIR}/output" | cut -d= -f2)" "v4.12.0" "Case 10 ready tag"
 echo "    [PASS] Case 10: incomplete latest release without binary assets is skipped cleanly"
+
+# Case 11: action.yaml defaults inputs.token to ${{ github.token }}
+TOKEN_DEFAULT="$(awk '
+  /^  token:/ { in_tok = 1; next }
+  in_tok && (/^[^[:space:]]/ || /^  [a-zA-Z0-9_-]+:/) { exit }
+  in_tok && $1 == "default:" { print; exit }
+' "$ACTION_FILE")"
+if [[ "$TOKEN_DEFAULT" != *'${{ github.token }}'* ]]; then
+  echo "[FAIL] Case 11: expected setup-cddm inputs.token default to reference github.token, got '${TOKEN_DEFAULT}'"
+  exit 1
+fi
+echo "    [PASS] Case 11: setup-cddm inputs.token defaults to github.token"
+
+# Case 12: Empty INPUT_TOKEN falls back to GITHUB_TOKEN strictly via curl -K config
+PREINSTALLED_CDDM_VER="" MOCK_LATEST_TAG="v4.12.0" INPUT_VERSION="latest" INPUT_TOKEN="" MOCK_GITHUB_TOKEN="gh-fallback-token" run_case
+if grep -q "gh-fallback-token" "${LAST_CASE_DIR}/curl-args.log"; then
+  echo "[FAIL] Case 12: GITHUB_TOKEN leaked into curl CLI arguments"
+  exit 1
+fi
+if ! grep -q 'Authorization: token gh-fallback-token' "${LAST_CASE_DIR}/curl-cfg.log"; then
+  echo "[FAIL] Case 12: expected GITHUB_TOKEN fallback Authorization header in curl -K config"
+  exit 1
+fi
+echo "    [PASS] Case 12: empty INPUT_TOKEN falls back to GITHUB_TOKEN via curl -K config"
+
+# Case 13: Explicit INPUT_TOKEN takes precedence over GITHUB_TOKEN
+PREINSTALLED_CDDM_VER="" MOCK_LATEST_TAG="v4.12.0" INPUT_VERSION="latest" INPUT_TOKEN="explicit-tok" MOCK_GITHUB_TOKEN="gh-fallback-token" run_case
+if ! grep -q 'Authorization: token explicit-tok' "${LAST_CASE_DIR}/curl-cfg.log"; then
+  echo "[FAIL] Case 13: expected explicit INPUT_TOKEN to override GITHUB_TOKEN"
+  exit 1
+fi
+if grep -q 'gh-fallback-token' "${LAST_CASE_DIR}/curl-cfg.log"; then
+  echo "[FAIL] Case 13: expected GITHUB_TOKEN not to be used when INPUT_TOKEN is set"
+  exit 1
+fi
+echo "    [PASS] Case 13: explicit INPUT_TOKEN overrides GITHUB_TOKEN"
 
 echo "[PASS] All setup-cddm unit tests passed!"
